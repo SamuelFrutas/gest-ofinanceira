@@ -1,8 +1,0 @@
-name: Legado desativado
-on:
-  workflow_dispatch:
-jobs:
-  disabled:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "Migração antiga desativada. O sistema novo não usa este workflow."
