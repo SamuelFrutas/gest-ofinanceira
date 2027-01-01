@@ -44,7 +44,7 @@ test('parcelas somam o total e seguem o vencimento', () => {
 });
 test('fixa no cartão entra na fatura e não consome o limite futuro', () => {
   const l = c.createExpenses(form({ repeat: 'fixed', payment: c.CARD, cardId: 'k', date: '2026-12-12' }), [card]);
-  assert.equal(l.length, 60); assert.equal(l[0].dueDate, '2027-01-20');
+  assert.equal(l.length, 24); assert.equal(l[0].dueDate, '2027-01-20');
   assert.equal(c.cardUsed(l, 'k', '2026-12-12'), 100);
 });
 test('editar esta e as próximas move o dia e respeita as já pagas', () => {
@@ -107,4 +107,32 @@ test('CSV: aspas, quebra de linha, duplicados e ida e volta', () => {
 test('calculadora', () => {
   assert.equal(c.calculate('10,50+2×(3−1)'), 14.5); assert.equal(c.calculate('10÷4'), 2.5);
   for (const bad of ['', '1+', '5/0', '(1', '1.2.3']) assert.throws(() => c.calculate(bad), bad);
+});
+
+test('despesa fixa continua sem fim, sem duplicar e sem reviver série encerrada', () => {
+  const l = c.createExpenses(form({ repeat: 'fixed', dueDate: '2027-01-31', date: '2027-01-31' }), []);
+  assert.equal(c.extendFixed(l, [], '2027-01-05'), 0);
+  const twin = c.clone(l);
+  assert.equal(c.extendFixed(l, [], '2028-06-05'), 18); c.extendFixed(twin, [], '2028-06-05');
+  assert.deepEqual(l.map(e => e.id), twin.map(e => e.id));
+  assert.equal(l.at(-1).dueDate, '2030-06-30'); assert.equal(l.at(-1).status, 'pendente');
+  assert.equal(new Set(l.map(e => c.monthOf(e.dueDate))).size, 42);
+  l[0].endless = false; assert.equal(c.extendFixed(l, [], '2035-01-01'), 0);
+  const old = Array.from({ length: 60 }, (_, i) => ({ id: 'o' + i, seriesId: 's', fixed: true, fixedDay: 10, amount: 5, description: 'x', date: c.addMonths('2022-01-10', i), dueDate: c.addMonths('2022-01-10', i) }));
+  assert.equal(c.extendFixed(old.slice(0, 30), [], '2027-01-01'), 0);
+  assert.ok(c.extendFixed(old, [], '2027-01-01') > 0);
+});
+test('separa anos antigos só quando fica grande e junta sem perder nada', () => {
+  const st = { expenses: [2024, 2025, 2026, 2027].flatMap(y => Array.from({ length: 50 }, (_, i) => ({ id: `${y}-${i}`, amount: 1, date: `${y}-03-01`, dueDate: `${y}-03-01` }))) };
+  assert.deepEqual(c.splitExpenses(st).parts, {});
+  const s = c.splitExpenses(st, [], 8000);
+  assert.deepEqual(Object.keys(s.parts), ['2024', '2025']); assert.equal(s.main.length, 100);
+  assert.deepEqual(new Set(c.joinExpenses(s.main, s.parts)), new Set(st.expenses));
+  assert.deepEqual(Object.keys(c.splitExpenses(st, ['2024']).parts), ['2024']);
+});
+test('pagamento no futuro é recusado e conta paga em parte volta pela planilha', () => {
+  assert.match(c.validateExpense(form({ status: 'pago', paidDate: '2999-01-01' }), []), /futuro/);
+  const st = c.normalize({}), list = c.createExpenses(form({ description: '-5% teste', status: 'parcial', paidPart: '10', paidDate: '2026-12-01' }), []);
+  const [row] = c.analyzeImport(c.toCSV(list, []), st);
+  assert.equal(row.error, ''); assert.equal(c.paidOf(row.expense), 10); assert.equal(row.description, '-5% teste');
 });

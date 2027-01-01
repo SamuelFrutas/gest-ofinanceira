@@ -3,7 +3,7 @@
 export const EPS = 0.005;
 export const CARD = 'Cartão de crédito';
 export const BANK = 'Conta bancária';
-export const RECURRENCE_MONTHS = 60;
+export const RECURRENCE_MONTHS = 24; // despesa fixa: meses criados de cada vez; extendFixed cria os próximos
 
 export const uid = () => crypto.randomUUID();
 export const cents = n => Math.round((+n || 0) * 100) / 100;
@@ -144,6 +144,7 @@ export function validateExpense(f, cards) {
   if (f.payment === CARD && !cards.some(c => c.id === f.cardId)) return 'Escolha um cartão. Se ainda não tiver, cadastre em Cartões.';
   if (f.payment !== CARD && !isDate(f.dueDate)) return 'Informe uma data de vencimento válida.';
   if (f.status !== 'pendente' && !isDate(f.paidDate)) return 'Informe a data do pagamento.';
+  if (f.status !== 'pendente' && f.paidDate > today()) return 'A data do pagamento não pode ser no futuro.';
   if (f.repeat === 'installment') {
     const n = +f.installments, start = +f.installmentStart;
     if (!Number.isInteger(n) || n < 2 || n > 480) return 'O total de parcelas precisa ser de 2 a 480.';
@@ -178,13 +179,39 @@ export function createExpenses(f, cards) {
   };
   if (f.repeat === 'fixed') {
     const seriesId = uid(), fixedDay = toDate(due).getDate();
-    for (let i = 0; i < RECURRENCE_MONTHS; i++) { const z = addMonths(due, i, fixedDay); push(amount, z, z, { seriesId, fixed: true, fixedDay }); }
+    for (let i = 0; i < RECURRENCE_MONTHS; i++) { const z = addMonths(due, i, fixedDay); push(amount, z, z, { seriesId, fixed: true, fixedDay, endless: true }); }
   } else if (f.repeat === 'installment') {
     const seriesId = uid(), n = +f.installments, start = +f.installmentStart, interval = f.interval === 'week' ? 'week' : 'month';
     const move = (x, i) => interval === 'week' ? addDays(x, i * 7) : addMonths(x, i);
     for (let k = start; k <= n; k++) push(installmentAmount(f, k), move(f.date, k - start), move(due, k - start), { seriesId, interval, installmentNumber: k, installmentTotal: n });
   } else push(amount, f.date, due);
   return list;
+}
+
+/**
+ * Mantém as despesas fixas sempre criadas para os próximos meses, até a pessoa encerrar (endless: false).
+ * Séries antigas não têm essa marca: só continuam se ainda tiverem os 60 meses com que foram criadas.
+ * O id é previsível para dois aparelhos não criarem o mesmo mês em dobro.
+ */
+export function extendFixed(expenses, cards, ref = today()) {
+  const series = new Map(), ids = new Set(expenses.map(e => e.id)), added = [];
+  for (const e of expenses) if (e.fixed && e.seriesId) series.set(e.seriesId, [...(series.get(e.seriesId) || []), e]);
+  const anchor = e => e.cardId ? e.date : dueOf(e);
+  for (const [seriesId, items] of series) {
+    items.sort((a, b) => anchor(a).localeCompare(anchor(b)));
+    const last = items.at(-1), ended = items.some(e => e.endless === false);
+    if (ended || (!items.some(e => e.endless) && diffMonths(anchor(items[0]), anchor(last)) < 59)) continue;
+    if (monthOf(anchor(last)) >= shiftMonth(monthOf(ref), 12)) continue;
+    const card = last.cardId && cards.find(c => c.id === last.cardId), day = last.fixedDay || toDate(anchor(last)).getDate();
+    const { partialPayments, paidAmount, paidDate, status, ...model } = last;
+    for (let i = 1, date; monthOf(date = addMonths(anchor(last), i, day)) <= shiftMonth(monthOf(ref), RECURRENCE_MONTHS); i++) {
+      const id = `${seriesId}:${monthOf(date)}`; if (ids.has(id)) continue;
+      const e = { ...model, id, createdAt: Date.now(), date, dueDate: card ? cardDue(date, card) : date, endless: true };
+      setPayments(e, []); added.push(e);
+    }
+  }
+  expenses.push(...added);
+  return added.length;
 }
 
 export const seriesOf = (expenses, e) => e.seriesId ? expenses.filter(x => x.seriesId === e.seriesId) : [e];
@@ -260,7 +287,7 @@ export function removeCategory(st, name) {
 /* ---------- Estado e sincronização ---------- */
 const MAPS = ['subcategories', 'categoryTypes', 'categoryColors', 'settings'];
 // Campos que a versão antiga gravava na nuvem, mas que são só posição de tela deste aparelho.
-const VIEW_ONLY = ['month', 'expensesMonth', 'cardsMonth', 'editing', 'editScope', 'activeCard', 'activeInvoice', 'updatedAt'];
+const VIEW_ONLY = ['month', 'expensesMonth', 'cardsMonth', 'editing', 'editScope', 'activeCard', 'activeInvoice', 'updatedAt', 'archive'];
 export const clone = x => JSON.parse(JSON.stringify(x));
 export const emptyState = () => ({ expenses: [], cards: [], categories: [], subcategories: {}, categoryTypes: {}, categoryColors: {}, settings: {}, activityLog: [] });
 
@@ -287,6 +314,7 @@ export function normalize(data) {
     st.categoryCatalogVersion = 2;
   }
   for (const c of st.categories) if (!['Pessoal', 'Empresa'].includes(st.categoryTypes[c])) st.categoryTypes[c] = CATALOG.Empresa[c] ? 'Empresa' : 'Pessoal';
+  for (const e of st.expenses) if (!['Pessoal', 'Empresa'].includes(e.type)) e.type = typeOfCategory(st, e.category);
   if ((+st.cardDueDateCorrectionVersion || 0) < 3) {
     for (const e of st.expenses) {
       const card = e.cardId && st.cards.find(c => c.id === e.cardId);
@@ -342,8 +370,30 @@ export function merge(base, local, remote) {
   return clone(out);
 }
 
+/* ---------- Divisão em arquivos ---------- */
+// Um documento do Firestore aceita até 1 MiB. Antes de chegar perto, os anos mais antigos vão para documentos próprios.
+export const SPLIT_BYTES = 600_000;
+const bytes = x => new TextEncoder().encode(JSON.stringify(x)).length;
+/** Separa as despesas em { main: as que ficam no documento principal, parts: { ano: [...] } }. Ano já separado continua separado. */
+export function splitExpenses(state, years = [], limit = SPLIT_BYTES) {
+  const groups = {}, parts = Object.fromEntries(years.map(y => [y, []]));
+  for (const e of state.expenses) (parts[dueOf(e).slice(0, 4)] || (groups[dueOf(e).slice(0, 4)] ??= [])).push(e);
+  let size = bytes({ ...state, expenses: [] }) + bytes(Object.values(groups).flat());
+  for (const y of Object.keys(groups).sort()) {
+    if (size <= limit) break;
+    parts[y] = groups[y]; size -= bytes(groups[y]); delete groups[y];
+  }
+  const kept = new Set(Object.values(groups).flat());
+  return { main: state.expenses.filter(e => kept.has(e)), parts };
+}
+/** Junta de novo. Se o mesmo lançamento estiver nos dois lugares, vale o do documento principal. */
+export function joinExpenses(main = [], parts = {}) {
+  const ids = new Set(main.map(e => e.id));
+  return [...Object.keys(parts).sort().flatMap(y => parts[y]).filter(e => !ids.has(e.id)), ...main];
+}
+
 /* ---------- Importar e exportar CSV ---------- */
-export const CSV_HEADERS = ['descricao', 'valor', 'data', 'tipo', 'categoria', 'subcategoria', 'pagamento', 'cartao', 'vencimento', 'status', 'data_pagamento', 'observacao'];
+export const CSV_HEADERS = ['descricao', 'valor', 'data', 'tipo', 'categoria', 'subcategoria', 'pagamento', 'cartao', 'vencimento', 'status', 'data_pagamento', 'observacao', 'valor_pago'];
 export const fold = s => String(s ?? '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 export function parseDate(value) {
   const raw = String(value ?? '').trim(), m = raw.match(/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/);
@@ -367,7 +417,7 @@ export function parseCSV(source) {
   endRow();
   return rows;
 }
-const ALIASES = { descricao: ['descricao', 'description'], valor: ['valor', 'amount'], data: ['data', 'date'], tipo: ['tipo', 'type'], categoria: ['categoria', 'category'], subcategoria: ['subcategoria', 'subcategory'], pagamento: ['pagamento', 'forma de pagamento', 'payment'], cartao: ['cartao', 'cartao de credito', 'card'], vencimento: ['vencimento', 'data de vencimento', 'due date'], status: ['status', 'situacao'], data_pagamento: ['data_pagamento', 'data pagamento', 'data de pagamento', 'paid date'], observacao: ['observacao', 'nota', 'note'] };
+const ALIASES = { descricao: ['descricao', 'description'], valor: ['valor', 'amount'], data: ['data', 'date'], tipo: ['tipo', 'type'], categoria: ['categoria', 'category'], subcategoria: ['subcategoria', 'subcategory'], pagamento: ['pagamento', 'forma de pagamento', 'payment'], cartao: ['cartao', 'cartao de credito', 'card'], vencimento: ['vencimento', 'data de vencimento', 'due date'], status: ['status', 'situacao'], data_pagamento: ['data_pagamento', 'data pagamento', 'data de pagamento', 'paid date'], observacao: ['observacao', 'nota', 'note'], valor_pago: ['valor_pago', 'valor pago'] };
 const duplicateKey = e => [fold(e.description), Math.round(e.amount * 100), e.date, fold(e.category), fold(e.type), fold(e.payment), e.cardId || ''].join('|');
 
 export function analyzeImport(source, st) {
@@ -378,22 +428,23 @@ export function analyzeImport(source, st) {
   for (const k of ['descricao', 'valor', 'data', 'tipo', 'categoria', 'pagamento']) if (pos[k] < 0) throw new Error(`Falta a coluna “${k}”. Baixe o modelo para usar os nomes corretos.`);
   const seen = new Set(st.expenses.map(duplicateKey));
   return rows.map(({ line, cells }) => {
-    const get = k => pos[k] < 0 ? '' : cells[pos[k]] || '';
+    const get = k => (pos[k] < 0 ? '' : cells[pos[k]] || '').replace(/^'(?=[=+@-])/, '');
     const pick = (list, v) => list.find(x => fold(x) === fold(v));
     const category = pick(st.categories, get('categoria')), subcategory = get('subcategoria') ? pick(st.subcategories[category] || [], get('subcategoria')) : '';
     const type = pick(['Pessoal', 'Empresa'], get('tipo')), payment = pick([BANK, CARD], get('pagamento')), status = fold(get('status') || 'pendente');
-    const date = parseDate(get('data')), dueInput = parseDate(get('vencimento')), paidInput = parseDate(get('data_pagamento')), amount = parseMoney(get('valor'));
+    const date = parseDate(get('data')), dueInput = parseDate(get('vencimento')), paidInput = parseDate(get('data_pagamento')), amount = parseMoney(get('valor')), part = parseMoney(get('valor_pago'));
     const matches = payment === CARD ? st.cards.filter(c => fold(c.name) === fold(get('cartao'))) : [];
     const error = !get('descricao') ? 'Sem descrição' : !(amount > 0) ? 'Valor inválido' : !date ? 'Data inválida (use DD/MM/AAAA)'
       : get('vencimento') && !dueInput ? 'Vencimento inválido' : !type ? 'Tipo deve ser Pessoal ou Empresa' : !category ? `Categoria “${get('categoria')}” não existe`
       : subcategory === undefined ? `Subcategoria “${get('subcategoria')}” não existe em ${category}` : !payment ? 'Pagamento deve ser Conta bancária ou Cartão de crédito'
-      : !['pendente', 'pago'].includes(status) ? 'Status deve ser Pendente ou Pago' : get('data_pagamento') && !paidInput ? 'Data de pagamento inválida'
+      : !['pendente', 'pago', 'parcial'].includes(status) ? 'Status deve ser Pendente, Parcial ou Pago' : get('data_pagamento') && !paidInput ? 'Data de pagamento inválida'
+      : status !== 'pendente' && paidInput > today() ? 'Data de pagamento no futuro' : status === 'parcial' && !(part > 0 && part < amount) ? 'No status Parcial, informe valor_pago menor que o valor'
       : payment === CARD && matches.length !== 1 ? (matches.length ? 'Há mais de um cartão com esse nome' : `Cartão “${get('cartao')}” não existe`) : '';
     const row = { line, error, duplicate: false, description: get('descricao'), amount, date, category: category || get('categoria'), type: type || get('tipo') };
     if (error) return row;
     const card = matches[0];
     row.expense = { id: uid(), createdAt: Date.now(), description: row.description, amount, date, dueDate: card ? cardDue(date, card) : dueInput || date, category, subcategory, type, payment, cardId: card?.id || null, note: get('observacao') };
-    setPayments(row.expense, status === 'pago' ? [{ amount, date: paidInput || date }] : []);
+    setPayments(row.expense, status === 'pago' ? [{ amount, date: paidInput || date }] : status === 'parcial' ? [{ amount: part, date: paidInput || date }] : []);
     const key = duplicateKey(row.expense);
     row.duplicate = seen.has(key); seen.add(key);
     return row;
@@ -403,7 +454,7 @@ export function toCSV(expenses, cards) {
   // Apóstrofo impede que planilhas executem textos que começam como fórmula.
   const cell = v => { let s = String(v ?? ''); if (/^[=+@-]/.test(s)) s = `'${s}`; return `"${s.replaceAll('"', '""')}"`; };
   const br = s => s ? s.split('-').reverse().join('/') : '';
-  const rows = expenses.map(e => [e.description, moneyInput(e.amount), br(e.date), e.type, e.category, e.subcategory, e.payment, cards.find(c => c.id === e.cardId)?.name || '', br(dueOf(e)), statusOf(e), br(String(e.paidDate || '').slice(0, 10)), e.note]);
+  const rows = expenses.map(e => [e.description, moneyInput(e.amount), br(e.date), e.type, e.category, e.subcategory, e.payment, cards.find(c => c.id === e.cardId)?.name || '', br(dueOf(e)), statusOf(e), br(paymentsOf(e).at(-1)?.date), e.note, statusOf(e) === 'parcial' ? moneyInput(paidOf(e)) : '']);
   return '\uFEFF' + [CSV_HEADERS, ...rows].map(r => r.map(cell).join(';')).join('\r\n');
 }
 

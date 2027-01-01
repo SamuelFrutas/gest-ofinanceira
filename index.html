@@ -8,7 +8,7 @@
 <link rel="icon" href="icons/app-icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="css/app.css?v=210">
+<link rel="stylesheet" href="css/app.css?v=220">
 <script>try{const p=JSON.parse(localStorage.getItem('gf3_ui_preferences')||'{}');document.documentElement.dataset.theme=p.theme==='dark'||(p.theme==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'}catch(e){}</script>
 </head>
 <body>
@@ -56,13 +56,13 @@
 
       <div id="page-expenses" class="page" hidden>
         <header class="page-head"><h1>Despesas</h1><div id="expensesMonth"></div><button type="button" class="btn primary wide-only" data-act="new"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Nova despesa</button></header>
+        <div id="expensesScope"></div>
         <input id="fSearch" type="search" placeholder="Buscar por descrição, categoria ou cartão" aria-label="Buscar despesas">
-        <div class="segments" role="group" aria-label="Situação">
-          <button type="button" data-act="status" data-id="">Todas</button><button type="button" data-act="status" data-id="pendente">Em aberto</button><button type="button" data-act="status" data-id="parcial">Em parte</button><button type="button" data-act="status" data-id="pago">Pagas</button>
+        <div class="pills" role="group" aria-label="Situação">
+          <button type="button" data-act="status" data-id="">Todas</button><button type="button" data-act="status" data-id="pendente">Em aberto</button><button type="button" data-act="status" data-id="pago">Pagas</button>
         </div>
         <details class="more-filters"><summary>Mais filtros<span id="filterCount"></span></summary>
           <div class="filters">
-            <label>Tipo<select id="fType"><option value="">Todos</option><option>Pessoal</option><option>Empresa</option></select></label>
             <label>Forma de pagamento<select id="fPayment"><option value="">Todas</option><option>Conta bancária</option><option>Cartão de crédito</option></select></label>
             <label>Categoria<select id="fCategory"><option value="">Todas</option></select></label>
             <label>Vence a partir de<input id="fFrom" type="date"></label>
@@ -79,7 +79,7 @@
           <div class="row"><button type="button" class="btn" data-act="import-template"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Baixar modelo</button>
           <label class="btn primary file"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>Escolher arquivo CSV<input id="importFile" class="sr" type="file" accept=".csv,text/csv"></label></div>
           <p id="importError" class="form-error" role="alert" hidden></p>
-          <details><summary>Como preencher</summary><ul class="help"><li>Obrigatórios: descrição, valor, data, tipo, categoria e pagamento.</li><li>Datas como 31/12/2026. Valores como 1.500,00.</li><li>Tipo: Pessoal ou Empresa. Pagamento: Conta bancária ou Cartão de crédito.</li><li>No cartão, use o nome cadastrado aqui. Status: Pendente ou Pago.</li></ul></details>
+          <details><summary>Como preencher</summary><ul class="help"><li>Obrigatórios: descrição, valor, data, tipo, categoria e pagamento.</li><li>Datas como 31/12/2026. Valores como 1.500,00.</li><li>Tipo: Pessoal ou Empresa. Pagamento: Conta bancária ou Cartão de crédito.</li><li>No cartão, use o nome cadastrado aqui. Status: Pendente, Pago ou Parcial. Em Parcial, preencha também valor_pago.</li></ul></details>
         </section>
         <section id="importPreview" class="panel" hidden>
           <div class="panel-head"><h2 id="importSummary"></h2></div>
@@ -95,6 +95,7 @@
           <label class="check"><input id="sContrast" type="checkbox">Aumentar o contraste</label>
           <label class="check"><input id="sEasy" type="checkbox">Botões maiores</label></section>
         <section class="panel"><h2>Dízimo</h2><form id="titheForm" novalidate><label>Percentual<input id="sTithe" type="number" min="0" max="100" step="0.1" inputmode="decimal"></label><p class="form-error" role="alert" hidden></p><div class="row"><button class="btn primary">Salvar</button></div></form></section>
+        <section class="panel"><h2>Cópia de segurança</h2><p class="muted">Guarde um arquivo com todos os seus lançamentos. Com ele dá para voltar atrás se algo der errado.</p><div class="row"><button type="button" class="btn" data-act="backup"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Baixar cópia</button><label class="btn file"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>Restaurar de um arquivo<input id="restoreFile" class="sr" type="file" accept=".json,application/json"></label></div><button type="button" class="link" data-act="old-backup">Baixar a cópia de antes da reforma</button></section>
         <section class="panel"><h2>Conta</h2><p class="account"></p><div class="row"><button type="button" class="btn" data-install><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>Instalar aplicativo</button><button type="button" class="btn ghost" data-act="logout"><svg class="i" aria-hidden="true"><use href="#i-exit"/></svg>Sair</button></div></section>
       </div>
     </div>
@@ -137,7 +138,7 @@
     <div class="segments"><label><input type="radio" name="type" value="Pessoal" checked><span>Pessoal</span></label><label><input type="radio" name="type" value="Empresa"><span>Empresa</span></label></div>
     <div class="two"><label>Categoria<select name="category"></select></label><label>Subcategoria<select name="subcategory"></select></label></div>
     <div class="two"><label>Forma de pagamento<select name="payment"><option>Conta bancária</option><option>Cartão de crédito</option></select></label><label id="xCard">Cartão<select name="cardId"></select></label><label id="xDue">Vencimento<input name="dueDate" type="date"></label></div>
-    <label><span id="dateLabel">Data</span><input name="date" type="date"><small id="cardHint"></small></label>
+    <label id="xDate">Data da compra<input name="date" type="date"><small id="cardHint"></small></label>
     <div class="two"><label>Situação<select name="status"><option value="pendente">Em aberto</option><option value="pago">Já paga</option><option value="parcial">Paga em parte</option></select></label><label id="xPaidDate">Data do pagamento<input name="paidDate" type="date"></label></div>
     <label id="xPart">Quanto já foi pago<input name="paidPart" inputmode="decimal" placeholder="0,00"></label>
     <fieldset id="xRepeat"><legend>Repetição</legend><div class="segments"><label><input type="radio" name="repeat" value="none" checked><span>Não repete</span></label><label><input type="radio" name="repeat" value="installment"><span>Parcelada</span></label><label><input type="radio" name="repeat" value="fixed"><span>Todo mês</span></label></div>
@@ -180,6 +181,6 @@
 // Se o sistema não carregar (sem internet na primeira vez), explica em vez de ficar parado.
 setTimeout(function(){var b=document.getElementById('boot');if(!b.hidden)document.getElementById('bootText').textContent='Não foi possível abrir. Confira sua internet e recarregue a página.'},12000);
 </script>
-<script type="module" src="js/app.js?v=210"></script>
+<script type="module" src="js/app.js?v=220"></script>
 </body>
 </html>

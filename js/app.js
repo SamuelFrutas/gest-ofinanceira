@@ -6,7 +6,7 @@ import { st, commit, log } from './store.js';
 import { $, applyPrefs, ask, bindMoney, closeAll, closeDialog, esc, formError, icon, openDialog, plural, prefs, setupCalculator, setupDialogs, setupInstall, setupVoice, hideToast, toast } from './ui.js';
 
 const { money, today, monthOf, sum, remaining, dueOf, isOpen } = c;
-const view = { month: monthOf(today()), day: today(), week: 0, status: '', categoryType: 'Pessoal', reportPeriod: 'month', reportType: '' };
+const view = { month: monthOf(today()), day: today(), status: '', categoryType: 'Pessoal', reportPeriod: 'month', type: '' };
 let account = null, importRows = [], loading = false;
 
 /* ---------- Textos de data ---------- */
@@ -20,6 +20,10 @@ const inRange = (from, to) => e => dueOf(e) >= from && dueOf(e) <= to;
 /* ---------- Pedaços comuns das telas ---------- */
 const head = (title, action = '', month = '') => `<header class="page-head"><h1>${title}</h1>${month}${action}</header>`;
 const monthNav = (month = view.month) => `<div class="month-nav"><button type="button" class="icon-btn" data-act="month" data-id="-1" aria-label="Mês anterior">${icon('left')}</button><strong>${cap(monthName(month)).replace(' de ', ' ')}</strong><button type="button" class="icon-btn" data-act="month" data-id="1" aria-label="Próximo mês">${icon('right')}</button>${month !== monthOf(today()) ? '<button type="button" class="link" data-act="month" data-id="0" aria-label="Voltar ao mês atual">Hoje</button>' : ''}</div>`;
+// Separação entre gastos pessoais e da empresa. Vale ao mesmo tempo para Início, Despesas, Calendário e Relatórios.
+const inType = e => !view.type || e.type === view.type;
+const ofType = () => view.type === 'Empresa' ? 'da empresa' : 'pessoal';
+const scopeNav = () => `<div class="segments scope" role="group" aria-label="Mostrar gastos">${[['', 'Tudo'], ['Pessoal', 'Pessoal'], ['Empresa', 'Empresa']].map(([id, name]) => `<button type="button" data-act="scope" data-id="${id}" aria-pressed="${id === view.type}">${name}</button>`).join('')}</div>`;
 const empty = (text, action = '') => `<div class="empty"><p>${text}</p>${action}</div>`;
 const dot = color => `<i class="dot" style="background:${esc(color)}"></i>`;
 const cardColor = card => c.PALETTE.find(p => p.key === card?.color)?.hex || c.PALETTE[[...String(card?.id || '')].reduce((n, x) => n + x.charCodeAt(0), 0) % c.PALETTE.length].hex;
@@ -32,21 +36,21 @@ function stateOf(b) {
   if (b.due === now) return ['now', 'Vence hoje'];
   return ['', b.status === 'parcial' ? 'Paga em parte' : ''];
 }
-function billRow(b) {
-  const e = b.expense, [kind, label] = stateOf(b), open = b.status !== 'pago';
+function billRow(b, grouped = false) {
+  const e = b.expense, [kind, text] = stateOf(b), label = grouped && b.status !== 'parcial' ? '' : text, open = b.status !== 'pago';
   const meta = e
-    ? [e.category, e.type, e.fixed ? 'Fixa' : e.installmentTotal ? `Parcela ${e.installmentNumber}/${e.installmentTotal}` : '']
-    : [plural(b.items.length, 'compra', 'compras')];
+    ? [e.category, !view.type && e.type, e.installmentTotal && !e.fixed && `Parcela ${e.installmentNumber}/${e.installmentTotal}`]
+    : [view.type && `Parte ${ofType()}`, plural(b.items.length, 'compra', 'compras')];
   return `<li class="bill ${kind}">
     <button type="button" class="bill-main" data-act="${e ? 'expense' : 'invoice'}" data-id="${esc(e ? e.id : b.cardId)}" data-month="${b.month || ''}">
       <span class="bill-date">${dayMonth(b.due)}</span>
-      <span class="bill-text"><b>${esc(b.title)}</b><small>${e ? dot(c.colorOf(st, e.category)) : dot(cardColor(b.card))}${label && kind !== 'ok' ? `<em class="state">${label}</em> · ` : ''}${esc(meta.filter(Boolean).join(' · '))}</small></span>
+      <span class="bill-text"><b>${esc(b.title)}</b><small><span class="when">${dayMonth(b.due)} · </span>${e ? dot(c.colorOf(st, e.category)) : dot(cardColor(b.card))}${label && kind !== 'ok' ? `<em class="state">${label}</em> · ` : ''}${esc(meta.filter(Boolean).join(' · '))}</small></span>
       <span class="bill-value"><b>${money(open ? b.open : b.amount)}</b>${b.status === 'parcial' ? `<small>de ${money(b.amount)}</small>` : ''}</span>
     </button>
-    ${open ? `<button type="button" class="btn small" data-act="pay" data-id="${esc(e ? e.id : b.cardId)}" data-month="${b.month || ''}" aria-label="Pagar ${esc(b.title)}" title="Registrar pagamento">${icon('check')}<span>Pagar</span></button>` : `<span class="paid-mark">${icon('check')}<span>Paga</span></span>`}
+    ${open ? `<button type="button" class="btn small" data-act="pay" data-id="${esc(e ? e.id : b.cardId)}" data-month="${b.month || ''}" aria-label="Pagar ${esc(b.title)}" title="Registrar pagamento">Pagar</button>` : `<span class="paid-mark">${icon('check')}<span>Paga</span></span>`}
   </li>`;
 }
-const billList = bills => `<ul class="bills">${bills.map(billRow).join('')}</ul>`;
+const billList = (bills, grouped) => `<ul class="bills">${bills.map(b => billRow(b, grouped)).join('')}</ul>`;
 /** Compras soltas (sem agrupar em fatura), usadas dentro da fatura e dos relatórios. */
 const purchaseRow = e => `<li class="bill"><button type="button" class="bill-main" data-act="expense" data-id="${esc(e.id)}"><span class="bill-date">${dayMonth(e.date)}</span><span class="bill-text"><b>${esc(e.description)}</b><small>${dot(c.colorOf(st, e.category))}${esc([e.category, e.type, e.fixed ? 'Fixa' : e.installmentTotal ? `Parcela ${e.installmentNumber}/${e.installmentTotal}` : ''].filter(Boolean).join(' · '))}</small></span><span class="bill-value"><b>${money(e.amount)}</b><small>${{ pago: 'Paga', parcial: `falta ${money(remaining(e))}`, pendente: '' }[c.statusOf(e)]}</small></span></button></li>`;
 
@@ -65,68 +69,66 @@ function groupByCategory(list) {
 
 /* ---------- Início ---------- */
 function dashboard() {
-  const now = today(), m = view.month, current = m === monthOf(now), [from, to] = ranges(m);
-  const list = st.expenses.filter(inRange(from, to)), amount = c.total(list), open = sum(list, remaining), paid = c.cents(amount - open);
-  const earlier = current ? sum(st.expenses.filter(e => isOpen(e) && dueOf(e) < from), remaining) : 0;
-  const openBills = c.billsOf(st.expenses.filter(isOpen), st.cards), late = openBills.filter(b => b.due < now), due = openBills.filter(b => b.due === now);
-  const byType = t => c.total(list.filter(e => e.type === t));
+  const now = today(), m = view.month, current = m === monthOf(now), [from, to] = ranges(m), mine = st.expenses.filter(inType);
+  const list = mine.filter(inRange(from, to)), amount = c.total(list), open = sum(list, remaining);
+  const openBills = c.billsOf(mine.filter(isOpen), st.cards), late = openBills.filter(b => b.due < now), due = openBills.filter(b => b.due === now);
+  const next = current ? openBills.filter(b => b.due >= now && b.due <= c.addDays(now, 6)) : openBills.filter(b => monthOf(b.due) === m);
+  const invoices = c.invoicesOf(list, st.cards), categories = groupByCategory(list);
+  const side = t => { const l = list.filter(e => e.type === t); return `<button type="button" class="panel side" data-act="scope" data-id="${t}"><span class="side-name">${t} a pagar${icon('right')}</span><strong>${money(sum(l, remaining))}</strong><small>Total ${money(c.total(l))}</small></button>`; };
+  const more = (page, text) => `<button type="button" class="link more" data-act="page" data-id="${page}">${text}</button>`;
 
-  const ws = c.weekStart(now, view.week), we = c.addDays(ws, 6), weekBills = c.billsOf(st.expenses.filter(inRange(ws, we)), st.cards);
-  const weekOpen = weekBills.filter(b => b.status !== 'pago'), weekPaid = sum(st.expenses, e => c.paidDuring(e, ws, we));
-  const invoices = c.invoicesOf(list, st.cards);
-  const nextStart = c.shiftMonth(monthOf(now), 1), future = {};
-  for (const b of openBills) if (monthOf(b.due) >= nextStart) { const f = future[monthOf(b.due)] ??= { n: 0, v: 0 }; f.n++; f.v += b.open; }
-
-  return head('Início', `<button type="button" class="btn primary wide-only" data-act="new">${icon('plus')}Nova despesa</button>`, monthNav()) + `
-  <div class="summary"><section class="hero">
-    <p>Falta pagar em ${monthName(m)}</p>
-    <strong class="hero-value">${money(open + earlier)}</strong>
-    ${earlier > c.EPS ? `<p class="hero-note">Inclui ${money(earlier)} de meses anteriores.</p>` : ''}
-    ${meter(paid, amount, `${money(paid)} pagos de ${money(amount)}`)}
-    <p class="hero-foot"><span>${money(paid)} já pagos</span><span>${money(amount)} no mês</span></p>
+  return head('Início', `<button type="button" class="btn primary wide-only" data-act="new">${icon('plus')}Nova despesa</button>`, monthNav()) + scopeNav() + `
+  <section class="hero">
+    <p>${{ Pessoal: 'Pessoal: falta pagar', Empresa: 'Empresa: falta pagar' }[view.type] || 'Falta pagar'} em ${monthName(m)}</p>
+    <strong class="hero-value">${money(open)}</strong>
+    ${meter(amount - open, amount, `${money(amount - open)} pagos de ${money(amount)}`)}
+    <p class="hero-foot"><span>Pagos ${money(amount - open)}</span><span>Total ${money(amount)}</span></p>
   </section>
-  <dl class="figures">
-    <div><dt>Empresa</dt><dd>${money(byType('Empresa'))}</dd></div><div><dt>Pessoal</dt><dd>${money(byType('Pessoal'))}</dd></div>
-    <div><dt>Saiu da conta</dt><dd>${money(sum(st.expenses, e => c.paidDuring(e, from, to)))}</dd></div>
-  </dl></div>
+  ${view.type ? '' : `<div class="sides">${side('Pessoal')}${side('Empresa')}</div>`}
   ${late.length || due.length ? `<div class="alerts">
-    ${late.length ? `<button type="button" class="alert late" data-act="show-late">${icon('alert')}<span><b>${plural(late.length, 'atrasada', 'atrasadas')}</b><small>${money(sum(late, b => b.open))}</small></span>${icon('right')}</button>` : ''}
-    ${due.length ? `<button type="button" class="alert now" data-act="show-today">${icon('clock')}<span><b>${plural(due.length, 'vence hoje', 'vencem hoje')}</b><small>${money(sum(due, b => b.open))}</small></span>${icon('right')}</button>` : ''}
+    ${late.length ? `<button type="button" class="alert late" data-act="show-late">${icon('alert')}<span><b>${plural(late.length, 'conta atrasada', 'contas atrasadas')}</b><small>${money(sum(late, b => b.open))}</small></span>${icon('right')}</button>` : ''}
+    ${due.length ? `<button type="button" class="alert now" data-act="show-today">${icon('clock')}<span><b>${plural(due.length, 'conta vence hoje', 'contas vencem hoje')}</b><small>${money(sum(due, b => b.open))}</small></span>${icon('right')}</button>` : ''}
   </div>` : ''}
   <div class="columns"><div>
-    <section class="panel"><div class="panel-head"><div><h2>${['Esta semana', 'Próxima semana'][view.week] || (view.week === -1 ? 'Semana passada' : 'Semana')}</h2><p>${dayMonth(ws)} a ${dayMonth(we)}</p></div>
-      <div class="stepper"><button type="button" class="icon-btn" data-act="week" data-id="-1" aria-label="Semana anterior">${icon('left')}</button><button type="button" class="icon-btn" data-act="week" data-id="1" aria-label="Próxima semana">${icon('right')}</button></div></div>
-      <p class="inline-figures"><span><b>${money(sum(weekOpen, b => b.open))}</b> a pagar</span><span><b>${money(weekPaid)}</b> pagos na semana</span></p>
-      ${weekOpen.length ? billList(weekOpen) : empty('Nada em aberto nesta semana.')}</section>
-    <section class="panel"><div class="panel-head"><h2>Para onde vai o dinheiro</h2></div>${list.length ? bars(groupByCategory(list).slice(0, 8), 'category', true) : empty('Nenhuma despesa neste mês.')}</section>
+    <section class="panel"><div class="panel-head"><h2>${current ? 'Próximos 7 dias' : 'Contas em aberto'}</h2></div>
+      ${next.length ? billList(next.slice(0, 6)) : empty(current ? 'Nada vence nos próximos 7 dias.' : 'Nada em aberto neste mês.')}
+      ${more('expenses', next.length > 6 ? `Ver todas (mais ${next.length - 6})` : 'Ver todas as despesas')}</section>
   </div><div>
-    <section class="panel"><div class="panel-head"><h2>Faturas do mês</h2></div>${invoices.length ? `<ul class="bills">${invoices.map(x => `<li class="bill"><button type="button" class="bill-main invoice-line" data-act="invoice" data-id="${esc(x.cardId)}" data-month="${x.month}"><span class="chip" style="background:${cardColor(x.card)}"></span><span class="bill-text"><b>${esc(x.card?.name || 'Cartão removido')}</b><small>Vence ${dayMonth(x.due)}</small></span><span class="bill-value"><b>${money(x.amount)}</b><small>${x.status === 'pago' ? 'Paga' : x.status === 'parcial' ? `falta ${money(x.open)}` : 'Em aberto'}</small></span></button></li>`).join('')}</ul>` : empty(st.cards.length ? 'Nenhuma fatura neste mês.' : 'Nenhum cartão cadastrado.')}</section>
-    <section class="panel"><div class="panel-head"><h2>Próximos meses</h2></div>${Object.keys(future).length ? `<ul class="bills">${Object.entries(future).sort().slice(0, 6).map(([k, f]) => `<li class="bill"><button type="button" class="bill-main" data-act="go-month" data-id="${k}"><span class="bill-text"><b>${cap(monthName(k))}</b><small>${plural(f.n, 'conta', 'contas')}</small></span><span class="bill-value"><b>${money(f.v)}</b></span></button></li>`).join('')}</ul>` : empty('Nenhum compromisso programado.')}</section>
+    <section class="panel"><div class="panel-head"><h2>Onde mais gastou</h2></div>${list.length ? bars(categories.slice(0, 5), 'category', true) + more('reports', 'Ver relatórios') : empty('Nenhuma despesa neste mês.')}</section>
+    ${invoices.length ? `<section class="panel"><div class="panel-head"><h2>Faturas do mês</h2></div><ul class="bills">${invoices.map(x => `<li class="bill"><button type="button" class="bill-main invoice-line" data-act="invoice" data-id="${esc(x.cardId)}" data-month="${x.month}"><span class="chip" style="background:${cardColor(x.card)}"></span><span class="bill-text"><b>${esc(x.card?.name || 'Cartão removido')}</b><small>${view.type ? `Parte ${ofType()} · ` : ''}Vence ${dayMonth(x.due)}</small></span><span class="bill-value"><b>${money(x.amount)}</b><small>${x.status === 'pago' ? 'Paga' : x.status === 'parcial' ? `falta ${money(x.open)}` : 'Em aberto'}</small></span></button></li>`).join('')}</ul></section>` : ''}
   </div></div>`;
+}
+/** Compromissos já lançados para os meses seguintes. */
+function upcoming() {
+  const start = c.shiftMonth(monthOf(today()), 1), future = {};
+  for (const b of c.billsOf(st.expenses.filter(e => inType(e) && isOpen(e)), st.cards)) if (monthOf(b.due) >= start) { const f = future[monthOf(b.due)] ??= { n: 0, v: 0 }; f.n++; f.v += b.open; }
+  const list = Object.entries(future).sort().slice(0, 6);
+  return `<section class="panel"><div class="panel-head"><h2>Próximos meses</h2></div>${list.length ? `<ul class="bills">${list.map(([k, f]) => `<li class="bill"><button type="button" class="bill-main" data-act="go-month" data-id="${k}"><span class="bill-text"><b>${cap(monthName(k))}</b><small>${plural(f.n, 'conta', 'contas')}</small></span><span class="bill-value"><b>${money(f.v)}</b></span></button></li>`).join('')}</ul>` : empty('Nenhum compromisso programado.')}</section>`;
 }
 
 /* ---------- Despesas ---------- */
 function expenses() {
-  const now = today(), q = c.fold($('fSearch').value), type = $('fType').value, payment = $('fPayment').value, category = $('fCategory').value, from = $('fFrom').value, to = $('fTo').value;
+  const now = today(), q = c.fold($('fSearch').value), payment = $('fPayment').value, category = $('fCategory').value, from = $('fFrom').value, to = $('fTo').value;
   const select = $('fCategory'), names = [...new Set([...st.categories, ...st.expenses.map(e => e.category)])].sort((a, b) => a.localeCompare(b));
   select.innerHTML = '<option value="">Todas</option>' + names.map(n => `<option${n === category ? ' selected' : ''}>${esc(n)}</option>`).join('');
   const period = from || to, [start, end] = ranges(view.month), current = view.month === monthOf(now);
   $('expensesMonth').innerHTML = period ? `<p class="period-note">Mostrando ${from ? `de ${br(from)}` : 'tudo'} ${to ? `até ${br(to)}` : 'em diante'}, em qualquer mês.</p>` : monthNav();
 
+  $('expensesScope').innerHTML = scopeNav();
   const inPeriod = e => period ? (!from || dueOf(e) >= from) && (!to || dueOf(e) <= to) : inRange(start, end)(e) || (current && isOpen(e) && dueOf(e) < start);
   // Filtra as compras antes de agrupar: a fatura aparece com o valor só do que foi encontrado.
-  const filtered = q || type || category;
-  const match = e => (!type || e.type === type) && (!category || e.category === category) && (!payment || (e.cardId ? c.CARD : c.BANK) === payment)
+  const filtered = q || category;
+  const match = e => inType(e) && (!category || e.category === category) && (!payment || (e.cardId ? c.CARD : c.BANK) === payment)
     && (!q || c.fold([e.description, e.category, e.subcategory, e.note, st.cards.find(x => x.id === e.cardId)?.name].join(' ')).includes(q));
-  const bills = c.billsOf(st.expenses.filter(e => inPeriod(e) && match(e)), st.cards).filter(b => !view.status || b.status === view.status);
+  const bills = c.billsOf(st.expenses.filter(e => inPeriod(e) && match(e)), st.cards).filter(b => !view.status || (b.status === 'pago') === (view.status === 'pago'));
   const groups = [['Atrasadas', b => b.status !== 'pago' && b.due < now], ['Vencem hoje', b => b.status !== 'pago' && b.due === now], ['A vencer', b => b.status !== 'pago' && b.due > now], ['Pagas', b => b.status === 'pago']];
   document.querySelectorAll('[data-act="status"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === view.status)));
-  const active = [type, payment, category, period].filter(Boolean).length;
+  const active = [payment, category, period].filter(Boolean).length;
   $('filterCount').textContent = active ? ` (${active})` : '';
   $('expensesList').innerHTML = bills.length ? `
-    <p class="inline-figures"><span><b>${money(sum(bills, b => b.open))}</b> em aberto</span><span><b>${money(sum(bills, b => b.amount))}</b> no total</span></p>
+    ${filtered || active ? `<p class="inline-figures"><span>Encontrado: <b>${money(sum(bills, b => b.amount))}</b></span><span>Em aberto: <b>${money(sum(bills, b => b.open))}</b></span></p>` : ''}
     ${filtered && bills.some(b => b.kind === 'invoice') ? '<p class="muted">As faturas mostram só as compras que combinam com a busca.</p>' : ''}
-    ${groups.map(([name, test]) => { const g = bills.filter(test); return g.length ? `<section class="panel"><div class="panel-head"><h2>${name}</h2><b class="group-total">${money(sum(g, b => name === 'Pagas' ? b.amount : b.open))}</b></div>${billList(g)}</section>` : ''; }).join('')}`
+    ${groups.map(([name, test]) => { const g = bills.filter(test); return g.length ? `<section class="panel"><div class="panel-head"><h2>${name}</h2><b class="group-total">${money(sum(g, b => name === 'Pagas' ? b.amount : b.open))}</b></div>${billList(g, true)}</section>` : ''; }).join('')}`
     : `<section class="panel">${empty(filtered || payment || view.status || period ? 'Nada encontrado com esses filtros.' : 'Nenhuma despesa neste mês.', filtered || payment || view.status || period ? '<button type="button" class="btn" data-act="clear-filters">Limpar filtros</button>' : '<button type="button" class="btn" data-act="new">Adicionar despesa</button>')}</section>`;
 }
 
@@ -151,6 +153,7 @@ function invoice(cardId) {
   return `<button type="button" class="link back" data-act="page" data-id="cards">${icon('left')}Cartões</button>` + head(esc(title), '', monthNav()) + (inv ? `
   <section class="panel invoice-head"><p>Fatura com vencimento em ${br(inv.due)}</p><strong class="big">${money(inv.amount)}</strong>
     ${meter(inv.paid, inv.amount, `${money(inv.paid)} pagos de ${money(inv.amount)}`)}<p class="split"><span>${money(inv.paid)} pagos</span><span>${money(inv.open)} em aberto</span></p>
+    ${new Set(items.map(e => e.type)).size > 1 ? `<dl class="figures inside">${['Pessoal', 'Empresa'].map(t => `<div><dt>${t}</dt><dd>${money(c.total(items.filter(e => e.type === t)))}</dd></div>`).join('')}</dl>` : ''}
     <div class="row">${inv.status !== 'pago' ? `<button type="button" class="btn primary" data-act="pay" data-id="${esc(cardId)}" data-month="${view.month}">Pagar fatura</button>` : ''}${inv.paid > c.EPS ? `<button type="button" class="btn ghost" data-act="reopen-invoice" data-id="${esc(cardId)}">Desfazer pagamento</button>` : ''}</div></section>
   <section class="panel"><div class="panel-head"><h2>${plural(items.length, 'compra', 'compras')}</h2></div><ul class="bills">${[...items].sort((a, b) => b.date.localeCompare(a.date)).map(purchaseRow).join('')}</ul></section>`
     : `<section class="panel">${empty('Nenhuma compra nesta fatura.')}</section>`);
@@ -159,7 +162,7 @@ function invoice(cardId) {
 /* ---------- Calendário ---------- */
 function calendar() {
   const now = today(), m = view.month, first = m + '-01', byDay = {};
-  const bills = c.billsOf(st.expenses.filter(e => monthOf(dueOf(e)) === m), st.cards);
+  const bills = c.billsOf(st.expenses.filter(e => inType(e) && monthOf(dueOf(e)) === m), st.cards);
   for (const b of bills) (byDay[b.due] ??= []).push(b);
   if (monthOf(view.day) !== m) view.day = m === monthOf(now) ? now : Object.keys(byDay).sort()[0] || first;
   const cells = '<span></span>'.repeat(c.toDate(first).getDay()) + Array.from({ length: c.daysIn(+m.slice(0, 4), +m.slice(5)) }, (_, i) => {
@@ -169,7 +172,7 @@ function calendar() {
     return `<button type="button" class="day ${kind} ${day === now ? 'is-today' : ''}" data-act="day" data-id="${day}" aria-pressed="${day === view.day}" aria-label="${br(day)}${text ? `, ${text}, ${money(open)}` : ''}"><span>${i + 1}</span>${list.length ? `<small>${open > c.EPS ? Math.round(open).toLocaleString('pt-BR') : icon('check')}</small>` : ''}</button>`;
   }).join('');
   const chosen = byDay[view.day] || [];
-  return head('Calendário', '', monthNav()) + `<div class="columns"><div><section class="panel"><div class="weekdays">${['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map(x => `<span>${x}</span>`).join('')}</div><div class="days">${cells}</div>
+  return head('Calendário', '', monthNav()) + scopeNav() + `<div class="columns"><div><section class="panel"><div class="weekdays">${['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map(x => `<span>${x}</span>`).join('')}</div><div class="days">${cells}</div>
     <p class="legend"><span class="late">Atrasado</span><span class="now">Vence hoje</span><span class="next">A vencer</span><span class="ok">Pago</span></p></section></div>
     <div><section class="panel"><div class="panel-head"><div><h2>${cap(c.toDate(view.day).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }))}</h2></div></div>${chosen.length ? billList(chosen) : empty('Nenhum vencimento neste dia.')}</section></div></div>`;
 }
@@ -180,17 +183,16 @@ function reportRange() {
   const s = c.weekStart(today(), view.reportPeriod === 'week' ? 0 : -1);
   return { range: [s, c.addDays(s, 6)], before: [c.addDays(s, -7), c.addDays(s, -1)], name: 'semana anterior' };
 }
-const reportList = range => st.expenses.filter(e => inRange(...range)(e) && (!view.reportType || e.type === view.reportType));
+const reportList = range => st.expenses.filter(e => inRange(...range)(e) && inType(e));
 function reports() {
   const { range, before, name } = reportRange(), list = reportList(range), prev = c.total(reportList(before)), amount = c.total(list), now = today();
   const diff = c.cents(amount - prev), months = Array.from({ length: 6 }, (_, i) => c.shiftMonth(view.month, i - 5)).map(m => [m, c.total(reportList(ranges(m)))]), max = Math.max(...months.map(x => x[1]), 1);
-  const paidIn = sum(st.expenses.filter(e => !view.reportType || e.type === view.reportType), e => c.paidDuring(e, ...range));
+  const paidIn = sum(st.expenses.filter(inType), e => c.paidDuring(e, ...range));
   const short = m => c.toDate(m + '-01').toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '');
   const option = (v, t, cur) => `<option value="${v}"${v === cur ? ' selected' : ''}>${t}</option>`;
-  return head('Relatórios', `<button type="button" class="btn" data-act="export">${icon('download')}Exportar</button>`) + `
-  <div class="filters"><label>Período<select id="rPeriod">${option('month', 'Por mês', view.reportPeriod)}${option('week', 'Semana atual', view.reportPeriod)}${option('prevweek', 'Semana passada', view.reportPeriod)}</select></label>
-  <label>Tipo<select id="rType">${option('', 'Pessoal e empresa', view.reportType)}${option('Pessoal', 'Pessoal', view.reportType)}${option('Empresa', 'Empresa', view.reportType)}</select></label></div>
-  ${view.reportPeriod === 'month' ? monthNav() : `<p class="period-note">${br(range[0])} a ${br(range[1])}</p>`}
+  return head('Relatórios', `<button type="button" class="btn" data-act="export">${icon('download')}Exportar</button>`) + scopeNav() + `
+  <div class="report-bar"><label>Período<select id="rPeriod">${option('month', 'Por mês', view.reportPeriod)}${option('week', 'Semana atual', view.reportPeriod)}${option('prevweek', 'Semana passada', view.reportPeriod)}</select></label>
+  ${view.reportPeriod === 'month' ? monthNav() : `<p class="period-note">${br(range[0])} a ${br(range[1])}</p>`}</div>
   <section class="panel"><p class="muted">Total de despesas com vencimento no período</p><strong class="big">${money(amount)}</strong>
     <p>${prev > 0 ? (diff === 0 ? `Igual ao ${name}.`.replace('ao semana', 'à semana') : `${money(Math.abs(diff))} a ${diff > 0 ? 'mais' : 'menos'} que ${name === 'mês anterior' ? 'o' : 'a'} ${name} (${Math.abs(diff / prev * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%).`) : `Sem despesas ${name === 'mês anterior' ? 'no' : 'na'} ${name} para comparar.`}</p>
     <dl class="figures inside"><div><dt>Em aberto</dt><dd>${money(sum(list, remaining))}</dd></div><div><dt>Já venceu</dt><dd>${money(sum(list.filter(e => dueOf(e) < now), remaining))}</dd></div><div><dt>Saiu da conta</dt><dd>${money(paidIn)}</dd></div><div><dt>Despesas fixas</dt><dd>${money(c.total(list.filter(e => e.fixed)))}</dd></div></dl></section>
@@ -200,13 +202,14 @@ function reports() {
       <details><summary>Ver em tabela</summary><table><thead><tr><th>Mês</th><th>Total</th></tr></thead><tbody>${months.map(([m, v]) => `<tr><td>${cap(monthName(m))}</td><td>${money(v)}</td></tr>`).join('')}</tbody></table></details></section>
     <section class="panel"><div class="panel-head"><h2>Por categoria</h2></div>${list.length ? bars(groupByCategory(list), 'report-category', true) : empty('Nenhuma despesa neste período.')}</section>
   </div><div>
-    <section class="panel"><div class="panel-head"><h2>Pessoal e empresa</h2></div>${bars(['Pessoal', 'Empresa'].map(t => [t, c.total(list.filter(e => e.type === t))]))}</section>
+    ${view.type ? '' : `<section class="panel"><div class="panel-head"><h2>Pessoal e empresa</h2></div>${bars(['Pessoal', 'Empresa'].map(t => [t, c.total(list.filter(e => e.type === t))]))}</section>`}
+    ${view.reportPeriod === 'month' ? upcoming() : ''}
     <section class="panel"><div class="panel-head"><h2>Forma de pagamento</h2></div>${bars([['Conta bancária', c.total(list.filter(e => !e.cardId))], ['Cartão de crédito', c.total(list.filter(e => e.cardId))]])}</section>
     <section class="panel"><div class="panel-head"><h2>Maiores despesas</h2></div>${list.length ? `<ul class="bills">${[...list].sort((a, b) => b.amount - a.amount).slice(0, 5).map(purchaseRow).join('')}</ul>` : empty('Nenhuma despesa neste período.')}</section>
   </div></div>`;
 }
-function showCategory(name, range, type) {
-  const items = st.expenses.filter(e => inRange(...range)(e) && e.category === name && (!type || e.type === type)).sort((a, b) => dueOf(b).localeCompare(dueOf(a)));
+function showCategory(name, range) {
+  const items = st.expenses.filter(e => inRange(...range)(e) && e.category === name && inType(e)).sort((a, b) => dueOf(b).localeCompare(dueOf(a)));
   $('listTitle').textContent = name;
   $('listText').textContent = `${br(range[0])} a ${br(range[1])} · ${plural(items.length, 'despesa', 'despesas')} · ${money(c.total(items))}`;
   $('listBody').innerHTML = `<ul class="bills">${items.map(purchaseRow).join('')}</ul>`;
@@ -274,7 +277,7 @@ function showExpense(id) {
   const e = find(id); if (!e) return;
   const card = st.cards.find(x => x.id === e.cardId), status = c.statusOf(e), pays = c.paymentsOf(e);
   const facts = [['Vencimento', br(dueOf(e))], e.cardId && ['Data da compra', br(e.date)], ['Categoria', e.category + (e.subcategory ? `, ${e.subcategory}` : '')], ['Tipo', e.type], e.cardId ? ['Cartão', card?.name || 'Removido'] : ['Pagamento', 'Conta bancária'],
-    e.installmentTotal && ['Parcela', `${e.installmentNumber} de ${e.installmentTotal}`], e.fixed && ['Repetição', `Todo dia ${e.fixedDay || c.toDate(dueOf(e)).getDate()}`], e.note && ['Observação', e.note]].filter(Boolean);
+    e.installmentTotal && ['Parcela', `${e.installmentNumber} de ${e.installmentTotal}`], e.fixed && ['Repetição', `Todo dia ${e.fixedDay || c.toDate(dueOf(e)).getDate()}${c.seriesOf(st.expenses, e).some(x => x.endless === false) ? ', encerrada' : ''}`], e.note && ['Observação', e.note]].filter(Boolean);
   $('detailTitle').textContent = e.description;
   $('detailBody').innerHTML = `<strong class="big">${money(e.amount)}</strong><p class="state-line ${stateOf({ status, due: dueOf(e) })[0]}">${status === 'parcial' ? `Falta pagar ${money(remaining(e))}` : stateOf({ status, due: dueOf(e) })[1] || 'Em aberto'}</p>
     <dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
@@ -288,9 +291,9 @@ let paying = null;
 function openPay(id, month) {
   const items = month ? invoiceItems(id, month) : [find(id)].filter(Boolean);
   const open = sum(items, remaining); if (open <= c.EPS) return;
-  const card = st.cards.find(x => x.id === id), title = month ? `Fatura ${card?.name || 'do cartão'}` : items[0].description;
+  const card = st.cards.find(x => x.id === id), title = month ? `Fatura ${card?.name || 'do cartão'}` : items[0].description, split = month && view.type && new Set(items.map(e => e.type)).size > 1;
   paying = { ids: items.map(e => e.id), title, month };
-  $('payText').textContent = `${title} · ${money(open)} em aberto`;
+  $('payText').textContent = split ? `${title} inteira, com gastos pessoais e da empresa: ${money(open)} em aberto` : `${title} · ${money(open)} em aberto`;
   const f = $('payForm'); f.amount.value = c.moneyInput(open); f.date.value = today(); formError(f, '');
   openDialog('payDialog');
 }
@@ -334,13 +337,12 @@ function fillSubcategories(selected = '') {
 function syncForm() {
   const card = form.payment.value === c.CARD, status = form.status.value, repeat = form.repeat.value;
   const show = (id, on) => { $(id).hidden = !on; };
-  show('xCard', card); show('xDue', !card); show('xPart', status === 'parcial'); show('xPaidDate', status !== 'pendente');
+  show('xCard', card); show('xDue', !card); show('xDate', card); show('xPart', status === 'parcial'); show('xPaidDate', status !== 'pendente');
   show('xRepeat', !editing); show('xInstallment', !editing && repeat === 'installment'); show('xFixed', !editing && repeat === 'fixed');
   const chosen = st.cards.find(x => x.id === form.cardId.value);
-  $('dateLabel').textContent = card ? 'Data da compra' : 'Data';
   $('cardHint').textContent = !card ? '' : !st.cards.length ? 'Cadastre um cartão em Cartões.' : chosen && c.isDate(form.date.value) ? `Entra na fatura que vence em ${br(c.cardDue(form.date.value, chosen))}.` : '';
   const anchor = card ? form.date.value : form.dueDate.value;
-  $('fixedHint').textContent = c.isDate(anchor) ? `Repete todo dia ${c.toDate(anchor).getDate()} pelos próximos ${c.RECURRENCE_MONTHS / 12} anos. Você pode encerrar quando quiser.` : '';
+  $('fixedHint').textContent = c.isDate(anchor) ? `Repete todo dia ${c.toDate(anchor).getDate()} até você encerrar.` : '';
   const n = +form.installments.value, start = +form.installmentStart.value, amount = c.parseMoney(form.amount.value), each = form.installmentValueMode.value === 'each';
   $('installmentHint').textContent = amount && n >= 2 && start >= 1 && start <= n ? `Cria ${plural(n - start + 1, 'parcela', 'parcelas')} de ${money(each ? amount : amount / n)}${start > 1 ? `, da ${start}ª à ${n}ª` : ''}.` : '';
 }
@@ -360,7 +362,7 @@ function openForm(e = null, scope = 'one') {
     fillCategories(e.category, e.subcategory);
   } else {
     form.date.value = form.dueDate.value = form.paidDate.value = today();
-    fillCategories('', '');
+    form.type.value = view.type || 'Pessoal'; fillCategories('', '');
   }
   syncForm(); openDialog('expenseDialog');
   if (!e) form.description.focus();
@@ -369,12 +371,16 @@ form.addEventListener('input', syncForm);
 form.addEventListener('change', e => {
   if (e.target.name === 'type') fillCategories();
   if (e.target.name === 'category') fillSubcategories();
+  // Numa despesa nova há uma data só: trocar a forma de pagamento leva junto o que já foi digitado.
+  if (e.target.name === 'payment' && !editing) { if (form.payment.value === c.CARD) form.date.value = form.dueDate.value; else form.dueDate.value = form.date.value; }
   syncForm();
 });
 form.onsubmit = ev => {
   ev.preventDefault();
   const f = Object.fromEntries(new FormData(form));
+  const was = editing && find(editing.id);
   if (editing) f.repeat = 'none';
+  if (f.payment !== c.CARD && (!was || (!was.cardId && was.date === dueOf(was)))) f.date = f.dueDate;
   const error = c.validateExpense(f, st.cards);
   if (error) return formError(form, error);
   if (editing) {
@@ -401,14 +407,16 @@ async function deleteExpense(id) {
   const all = c.seriesOf(st.expenses, e), next = c.followingOf(st.expenses, e);
   const mode = await ask({
     title: 'Excluir despesa?', text: `${e.description}, ${money(e.amount)}`,
-    options: all.length > 1 ? [{ label: 'Só esta', value: 'one', kind: 'danger' }, next.length > 1 && { label: `Esta e as próximas (${next.length})`, value: 'next', kind: 'danger' }, all.length > next.length && { label: `Todas, inclusive as anteriores (${all.length})`, value: 'all', kind: 'danger' }].filter(Boolean) : [{ label: 'Excluir', value: 'one', kind: 'danger' }],
+    options: all.length > 1 ? [{ label: 'Só esta', value: 'one', kind: 'danger' }, (next.length > 1 || e.fixed) && { label: e.fixed ? 'Encerrar: esta e todas as próximas' : `Esta e as próximas (${next.length})`, value: 'next', kind: 'danger' }, all.length > next.length && { label: `Todas, inclusive as anteriores (${all.length})`, value: 'all', kind: 'danger' }].filter(Boolean) : [{ label: 'Excluir', value: 'one', kind: 'danger' }],
   });
   if (!mode) return;
   const gone = mode === 'one' ? [e] : mode === 'next' ? next : all, ids = new Set(gone.map(x => x.id));
+  const kept = mode === 'next' && e.fixed ? all.filter(x => !ids.has(x.id)) : [], marks = kept.map(x => [x.id, x.endless]);
+  kept.forEach(x => { x.endless = false; }); // não criar os próximos meses de novo
   st.expenses = st.expenses.filter(x => !ids.has(x.id));
   log('Despesa excluída', e, gone.length > 1 ? plural(gone.length, 'lançamento', 'lançamentos') : '');
   closeAll(); commit();
-  toast(gone.length > 1 ? `${gone.length} lançamentos excluídos.` : 'Despesa excluída.', () => { st.expenses.push(...gone); log('Exclusão desfeita', e); commit(); });
+  toast(gone.length > 1 ? `${gone.length} lançamentos excluídos.` : 'Despesa excluída.', () => { st.expenses.push(...gone); for (const [x, v] of marks) { const k = find(x); if (k) { if (v === undefined) delete k.endless; else k.endless = v; } } log('Exclusão desfeita', e); commit(); });
 }
 
 /* ---------- Cartão e categoria ---------- */
@@ -473,7 +481,7 @@ $('deleteCategory').onclick = async () => {
 
 /* ---------- Ações dos botões ---------- */
 const showBills = (title, test) => {
-  const bills = c.billsOf(st.expenses.filter(isOpen), st.cards).filter(test);
+  const bills = c.billsOf(st.expenses.filter(e => inType(e) && isOpen(e)), st.cards).filter(test);
   $('listTitle').textContent = title; $('listText').textContent = `${plural(bills.length, 'conta', 'contas')} · ${money(sum(bills, b => b.open))} em aberto`; $('listBody').innerHTML = billList(bills); openDialog('listDialog');
 };
 const ACTIONS = {
@@ -481,7 +489,7 @@ const ACTIONS = {
   month: id => { view.month = +id ? c.shiftMonth(view.month, +id) : monthOf(today()); render(); },
   'go-month': id => { view.month = id; go('expenses'); },
   'report-month': id => { view.month = id; view.reportPeriod = 'month'; render(); },
-  week: id => { view.week += +id; render(); },
+  scope: id => { view.type = id; render(); },
   day: id => { view.day = id; render(); },
   status: id => { view.status = id; render(); },
   new: () => openForm(), expense: showExpense, edit: editExpense, delete: deleteExpense,
@@ -492,12 +500,17 @@ const ACTIONS = {
   'show-late': () => showBills('Contas atrasadas', b => b.due < today()),
   'show-today': () => showBills('Vencem hoje', b => b.due === today()),
   category: id => showCategory(id, ranges(view.month)),
-  'report-category': id => showCategory(id, reportRange().range, view.reportType),
+  'report-category': id => showCategory(id, reportRange().range),
   'new-card': () => openCard(), 'edit-card': openCard, 'new-category': () => openCategory(), 'edit-category': openCategory,
   'category-type': id => { view.categoryType = id; render(); },
-  'clear-filters': () => { ['fSearch', 'fType', 'fPayment', 'fCategory', 'fFrom', 'fTo'].forEach(x => { $(x).value = ''; }); view.status = ''; render(); },
+  'clear-filters': () => { ['fSearch', 'fPayment', 'fCategory', 'fFrom', 'fTo'].forEach(x => { $(x).value = ''; }); view.status = ''; render(); },
   export: () => download(`despesas-${reportRange().range.join('-a-')}.csv`, c.toCSV(reportList(reportRange().range), st.cards)),
   'import-template': () => download('modelo-importacao.csv', c.toCSV([], [])),
+  backup: () => saveBackup(st, `copia-gestao-financeira-${today()}.json`),
+  'old-backup': async () => {
+    try { const old = await store.oldBackup(); if (old) saveBackup(old, 'copia-antes-da-reforma.json'); else toast('Não há cópia antiga nesta conta.'); }
+    catch { toast('Não foi possível baixar. Confira sua internet.'); }
+  },
   more: () => openDialog('moreDialog'),
   logout,
 };
@@ -505,14 +518,13 @@ document.addEventListener('click', e => {
   const nav = e.target.closest('[data-nav]'); if (nav) return go(nav.dataset.nav);
   const b = e.target.closest('[data-act]'); if (b) ACTIONS[b.dataset.act]?.(b.dataset.id, b);
 });
-function download(name, text) {
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' })); a.download = name; a.click();
+function download(name, text, type = 'text/csv') {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` })); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-['fSearch', 'fType', 'fPayment', 'fCategory', 'fFrom', 'fTo'].forEach(id => $(id).addEventListener('input', render));
+['fSearch', 'fPayment', 'fCategory', 'fFrom', 'fTo'].forEach(id => $(id).addEventListener('input', render));
 document.addEventListener('change', e => {
   if (e.target.id === 'rPeriod') { view.reportPeriod = e.target.value; render(); $('rPeriod').focus(); }
-  if (e.target.id === 'rType') { view.reportType = e.target.value; render(); $('rType').focus(); }
 });
 $('sTheme').onchange = () => applyPrefs({ theme: $('sTheme').value });
 $('sContrast').onchange = () => applyPrefs({ highContrast: $('sContrast').checked });
@@ -541,6 +553,18 @@ $('importConfirm').onclick = () => {
   toast(`${plural(list.length, 'despesa importada', 'despesas importadas')}.`, () => { st.expenses = st.expenses.filter(e => !ids.has(e.id)); log('Importação desfeita', { description: plural(list.length, 'despesa', 'despesas'), amount: c.total(list) }); commit(); });
 };
 
+/* ---------- Cópia de segurança ---------- */
+const saveBackup = (data, name) => download(name, JSON.stringify({ app: 'gestao-financeira', savedAt: new Date().toISOString(), data }), 'application/json');
+$('restoreFile').onchange = async e => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  let data;
+  try { const x = JSON.parse(await file.text()); if (x.app !== 'gestao-financeira' || !Array.isArray(x.data?.expenses) || !Array.isArray(x.data?.cards)) throw 0; data = x.data; }
+  catch { return toast('Este arquivo não é uma cópia de segurança deste sistema.'); }
+  if (!await ask({ title: 'Restaurar esta cópia?', text: `A cópia tem ${plural(data.expenses.length, 'lançamento', 'lançamentos')}. Ela substitui os ${st.expenses.length} que estão no sistema agora, em todos os aparelhos.`, options: [{ label: 'Substituir pelos dados da cópia', value: 1, kind: 'danger' }] })) return;
+  const before = c.clone(st);
+  store.replace(data); toast('Cópia restaurada.', () => store.replace(before));
+};
+
 /* ---------- Conta ---------- */
 store.configure({
   change(source) { if (source === 'remote') loading = false; setLoading(); if (source === 'local' || !['settings', 'imports'].includes(route().page) || shown === '') render(); },
@@ -554,7 +578,7 @@ function setLoading() {
 }
 onAuthStateChanged(auth, user => {
   if (user?.uid === account?.uid && $('boot').hidden) return;
-  account = user; shown = ''; hideToast();
+  account = user; shown = ''; view.type = ''; hideToast();
   $('boot').hidden = true; $('login').hidden = !!user; $('app').hidden = !user;
   if (!user) { closeAll(); store.close(); $('page-view').innerHTML = ''; $('expensesList').innerHTML = ''; importRows = []; imports(); return; }
   document.querySelectorAll('.account').forEach(x => { x.textContent = user.email || ''; });
