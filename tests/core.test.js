@@ -136,3 +136,36 @@ test('pagamento no futuro é recusado e conta paga em parte volta pela planilha'
   const [row] = c.analyzeImport(c.toCSV(list, []), st);
   assert.equal(row.error, ''); assert.equal(c.paidOf(row.expense), 10); assert.equal(row.description, '-5% teste');
 });
+
+const buy = o => c.createExpenses(form({ payment: c.CARD, cardId: 'k', ...o }), [card])[0];
+test('estorno desconta da fatura, do limite e do que falta pagar', () => {
+  const a = buy(), r = c.createRefund(a, 30, '2026-12-06', card), list = [a, r];
+  let [inv] = c.invoicesOf(list, [card]); assert.deepEqual([inv.amount, inv.open, inv.status], [70, 70, 'pendente']);
+  assert.equal(c.cardUsed(list, 'k'), 70); assert.equal(c.refundable(list, a), 70);
+  c.pay(list, 20, '2026-12-19'); [inv] = c.invoicesOf(list, [card]); assert.deepEqual([inv.open, inv.paid, inv.status], [50, 20, 'parcial']);
+  assert.equal(c.paidDuring(a, '2026-12-01', '2026-12-31') + c.paidDuring(r, '2026-12-01', '2026-12-31'), 20);
+  c.pay(list, 50, '2026-12-20'); [inv] = c.invoicesOf(list, [card]); assert.deepEqual([inv.open, inv.status], [0, 'pago']);
+  c.reopen(list); assert.equal(c.invoicesOf(list, [card])[0].open, 70);
+  assert.equal(c.paidDuring(r, '2026-12-01', '2026-12-31'), 0);
+  const st = c.normalize({ expenses: list, cards: [card] }); assert.equal(c.total(st.expenses), 70);
+  assert.equal(c.analyzeImport(c.toCSV([r], [card]), c.normalize({ cards: [card] }))[0].error, '');
+});
+test('juros e multa entram na conta ou na fatura e saem ao desfazer', () => {
+  const [e] = c.createExpenses(form({ repeat: 'fixed' }), []);
+  c.addFees([e], 12.5, false); c.pay([e], 112.5, '2026-12-20');
+  assert.deepEqual([e.amount, e.fees, e.status, c.paidOf(e)], [112.5, 12.5, 'pago', 112.5]);
+  c.reopen([e]); assert.deepEqual([e.amount, e.fees, e.status], [100, undefined, 'pendente']);
+  const series = c.createExpenses(form({ repeat: 'fixed' }), []); c.addFees([series[0]], 5, false); c.pay([series[0]], 105, '2026-12-20');
+  c.updateExpense(series, series[0].id, form({ amount: '105,00', description: 'Novo nome', status: 'pago', paidDate: '2026-12-20' }), 'following', []);
+  assert.deepEqual([series[0].amount, series[1].amount, series[1].description], [105, 100, 'Novo nome']);
+  const a = buy(), fee = c.addFees([a], 8, true); assert.equal(fee.dueDate, a.dueDate);
+  c.pay([a, fee], 108, '2026-12-22'); assert.equal(c.invoicesOf([a, fee], [card])[0].status, 'pago');
+  assert.deepEqual(c.reopen([a, fee]), [fee.id]);
+});
+test('compra mudada de fatura continua lá depois de editar', () => {
+  const a = buy(), due = a.dueDate; c.moveInvoice([a], card, 1); assert.equal(a.dueDate, '2027-01-20');
+  c.updateExpense([a], a.id, form({ payment: c.CARD, cardId: 'k', amount: '90' }), 'one', [card]); assert.equal(a.dueDate, '2027-01-20');
+  c.moveOpenPurchases([a], { ...card, due: 25 }, '2026-12-01'); assert.equal(a.dueDate, '2027-01-25');
+  c.moveInvoice([a], card, -1); assert.equal(a.dueDate, due); assert.ok(!('invoiceShift' in a));
+  c.moveInvoice([a], card, 1); c.updateExpense([a], a.id, form({ payment: c.CARD, cardId: 'k', date: '2026-12-11' }), 'one', [card]); assert.equal(a.dueDate, '2027-01-20'); assert.ok(!('invoiceShift' in a));
+});

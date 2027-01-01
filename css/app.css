@@ -185,6 +185,7 @@ dialog::backdrop{background:#1d282359}
 .dialog-head h2{font-size:17px;overflow-wrap:anywhere}.dialog-head .icon-btn{margin-right:-10px}
 dialog form{display:grid;gap:16px}
 .two,.three{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end}.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+#payText,#refundText{margin-bottom:16px}
 #xInstallment{display:grid;gap:12px}
 .amount input{font-size:22px!important;font-weight:600!important;min-height:48px!important}.prefix{font-size:16px;color:var(--ink-2)}
 .sticky-foot{position:sticky;bottom:calc(-20px - env(safe-area-inset-bottom));background:var(--surface);padding:10px 0 20px;margin-bottom:-20px;display:grid}

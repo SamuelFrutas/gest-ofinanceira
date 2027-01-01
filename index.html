@@ -8,7 +8,7 @@
 <link rel="icon" href="icons/app-icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="css/app.css?v=220">
+<link rel="stylesheet" href="css/app.css?v=230">
 <script>try{const p=JSON.parse(localStorage.getItem('gf3_ui_preferences')||'{}');document.documentElement.dataset.theme=p.theme==='dark'||(p.theme==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'}catch(e){}</script>
 </head>
 <body>
@@ -160,7 +160,12 @@
 
 <dialog id="payDialog" class="" aria-labelledby="payTitle">
   <div class="dialog-head"><h2 id="payTitle">Registrar pagamento</h2><button type="button" class="icon-btn" data-close aria-label="Fechar"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-  <p id="payText" class="muted"></p><form id="payForm" novalidate><div class="two"><label>Valor pago<input name="amount" inputmode="decimal" autocomplete="off"></label><label>Data<input name="date" type="date"></label></div><small>Pagou só uma parte? Mude o valor.</small><p class="form-error" role="alert" hidden></p><button class="btn primary">Confirmar pagamento</button></form>
+  <p id="payText" class="muted"></p><form id="payForm" novalidate><div class="two"><label>Valor pago<input name="amount" inputmode="decimal" autocomplete="off"></label><label>Data<input name="date" type="date"></label></div><small id="payHint" role="status"></small><p class="form-error" role="alert" hidden></p><button class="btn primary">Confirmar pagamento</button></form>
+</dialog>
+
+<dialog id="refundDialog" class="" aria-labelledby="refundTitle">
+  <div class="dialog-head"><h2 id="refundTitle">Lançar estorno</h2><button type="button" class="icon-btn" data-close aria-label="Fechar"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <p id="refundText" class="muted"></p><form id="refundForm" novalidate><div class="two"><label>Valor devolvido<input name="amount" inputmode="decimal" autocomplete="off"></label><label>Data do estorno<input name="date" type="date"></label></div><small id="refundHint" role="status"></small><p class="form-error" role="alert" hidden></p><button class="btn primary">Salvar estorno</button></form>
 </dialog>
 
 <dialog id="cardDialog" class="" aria-labelledby="cardTitle" data-keep="1">
@@ -181,6 +186,6 @@
 // Se o sistema não carregar (sem internet na primeira vez), explica em vez de ficar parado.
 setTimeout(function(){var b=document.getElementById('boot');if(!b.hidden)document.getElementById('bootText').textContent='Não foi possível abrir. Confira sua internet e recarregue a página.'},12000);
 </script>
-<script type="module" src="js/app.js?v=220"></script>
+<script type="module" src="js/app.js?v=230"></script>
 </body>
 </html>

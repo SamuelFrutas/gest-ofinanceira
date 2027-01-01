@@ -1,6 +1,6 @@
 // Abre o app sem internet. Arquivos do site: sempre a versão mais nova, com cópia de reserva.
 // Bibliotecas do Firebase: têm versão no endereço e não mudam, então vêm direto da cópia.
-const CACHE = 'gestao-financeira-v220';
+const CACHE = 'gestao-financeira-v230';
 const SDK = ['app', 'auth', 'firestore'].map(n => `https://www.gstatic.com/firebasejs/11.10.0/firebase-${n}.js`);
 const SHELL = ['./', './css/app.css', './js/app.js', './js/core.js', './js/store.js', './js/ui.js', './js/firebase.js', './manifest.webmanifest', './icons/app-icon.svg', './icons/icon-192.png', './icons/icon-512.png'];
 

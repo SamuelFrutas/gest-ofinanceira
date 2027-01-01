@@ -45,9 +45,11 @@ const diffMonths = (a, b) => (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(
 
 /* ---------- Pagamentos ---------- */
 export const dueOf = e => e.dueDate || e.date;
-export const paidOf = e => Math.min(+e.amount || 0, e.paidAmount != null ? Math.max(0, +e.paidAmount || 0) : e.status === 'pago' ? +e.amount || 0 : 0);
+// Estorno é um lançamento de valor negativo no cartão: "pago" quer dizer que o crédito já foi usado numa fatura.
+export const isRefund = e => (+e.amount || 0) < 0;
+export const paidOf = e => isRefund(e) ? (e.status === 'pago' ? +e.amount : 0) : Math.min(+e.amount || 0, e.paidAmount != null ? Math.max(0, +e.paidAmount || 0) : e.status === 'pago' ? +e.amount || 0 : 0);
 export const remaining = e => cents((+e.amount || 0) - paidOf(e));
-export const isOpen = e => remaining(e) > EPS;
+export const isOpen = e => Math.abs(remaining(e)) > EPS;
 export const statusOf = e => !isOpen(e) ? 'pago' : paidOf(e) > EPS ? 'parcial' : 'pendente';
 export const sum = (list, fn) => cents(list.reduce((n, e) => n + (+fn(e) || 0), 0));
 const total = list => sum(list, e => e.amount);
@@ -59,13 +61,19 @@ export function paymentsOf(e) {
     .map(p => ({ amount: cents(p.amount), date: String(p.date || '').slice(0, 10) }));
   const rest = cents(paidOf(e) - sum(list, p => p.amount));
   const date = String(e.paidDate || (e.status === 'pago' ? e.date : '') || '').slice(0, 10);
-  if (rest > EPS) list.push({ amount: rest, date });
+  if (Math.abs(rest) > EPS) list.push({ amount: rest, date });
   return list;
 }
-export const paidDuring = (e, start, end) =>
-  Math.min(+e.amount || 0, sum(paymentsOf(e).filter(p => p.date && p.date >= start && p.date <= end), p => p.amount));
+export const paidDuring = (e, start, end) => {
+  const n = sum(paymentsOf(e).filter(p => p.date && p.date >= start && p.date <= end), p => p.amount);
+  return isRefund(e) ? n : Math.min(+e.amount || 0, n);
+};
 
 function setPayments(e, payments) {
+  if (isRefund(e)) {
+    Object.assign(e, { partialPayments: payments, paidAmount: payments.length ? e.amount : 0, status: payments.length ? 'pago' : 'pendente', paidDate: payments.at(-1)?.date || null });
+    return;
+  }
   e.partialPayments = payments;
   e.paidAmount = Math.min(+e.amount || 0, sum(payments, p => p.amount));
   e.status = statusOf(e);
@@ -74,6 +82,7 @@ function setPayments(e, payments) {
 /** Distribui um pagamento entre os lançamentos em aberto, do vencimento mais antigo para o mais novo. */
 export function pay(items, amount, date) {
   let left = cents(amount);
+  for (const e of items) if (isRefund(e) && isOpen(e)) { left = cents(left - e.amount); setPayments(e, [{ amount: e.amount, date }]); }
   const open = items.filter(isOpen).sort((a, b) => a.date.localeCompare(b.date));
   for (const e of open) {
     if (left <= EPS) break;
@@ -83,7 +92,19 @@ export function pay(items, amount, date) {
   }
   return left;
 }
-export const reopen = items => items.forEach(e => setPayments(e, []));
+/** Juros e multa: numa conta, aumentam o valor dela; numa fatura, entram como um lançamento novo. */
+export function addFees(items, fees, invoice) {
+  if (!invoice) { const e = items[0]; e.amount = cents(e.amount + fees); e.fees = cents((e.fees || 0) + fees); setPayments(e, paymentsOf(e)); return null; }
+  const buys = items.filter(e => !isRefund(e)), share = t => total(buys.filter(e => e.type === t)), ref = buys[0];
+  const e = { id: uid(), createdAt: Date.now(), description: 'Juros e multa', category: 'Juros e multa', subcategory: '', type: share('Empresa') > share('Pessoal') ? 'Empresa' : 'Pessoal', payment: CARD, cardId: ref.cardId, note: '', amount: cents(fees), date: today(), dueDate: dueOf(ref), invoiceFee: true };
+  setPayments(e, []);
+  return e;
+}
+/** Desfaz os pagamentos e os juros que entraram com eles. Devolve os ids dos lançamentos de juros a remover. */
+export function reopen(items) {
+  for (const e of items) { if (e.fees) { e.amount = cents(e.amount - e.fees); delete e.fees; } setPayments(e, []); }
+  return items.filter(e => e.invoiceFee).map(e => e.id);
+}
 
 /* ---------- Cartões ---------- */
 /** Vencimento da fatura em que uma compra cai. */
@@ -98,6 +119,19 @@ function buggyCardDue(date, card) {
   x.setMonth(x.getMonth() + (due > closing ? 0 : 1) + (x.getDate() > closing ? 1 : 0));
   return iso(new Date(x.getFullYear(), x.getMonth(), Math.min(due, daysIn(x.getFullYear(), x.getMonth() + 1)), 12));
 }
+/** Vencimento de uma compra, contando se a pessoa a mudou de fatura (invoiceShift: quantos meses). */
+export const purchaseDue = (e, card) => e.invoiceShift ? addMonths(monthOf(cardDue(e.date, card)) + '-01', e.invoiceShift, +card.due || 20) : cardDue(e.date, card);
+export function moveInvoice(items, card, months) {
+  for (const e of items) { const n = (e.invoiceShift || 0) + months; if (n) e.invoiceShift = n; else delete e.invoiceShift; e.dueDate = purchaseDue(e, card); }
+}
+/** Estorno total ou parcial de uma compra no cartão. */
+export function createRefund(e, amount, date, card) {
+  const r = { id: uid(), createdAt: Date.now(), description: `Estorno: ${e.description}`, category: e.category, subcategory: e.subcategory || '', type: e.type, payment: CARD, cardId: e.cardId, note: '', amount: -cents(amount), date, dueDate: cardDue(date, card), refundOf: e.id };
+  setPayments(r, []);
+  return r;
+}
+export const refundable = (expenses, e) => cents((+e.amount || 0) + sum(expenses.filter(x => x.refundOf === e.id), x => x.amount));
+
 /** Limite comprometido: parcelas futuras contam; assinaturas que ainda não foram cobradas, não. */
 export const cardUsed = (expenses, cardId, ref = today()) =>
   sum(expenses.filter(e => e.cardId === cardId && !(e.fixed && e.date > ref)), remaining);
@@ -127,8 +161,8 @@ export function billsOf(expenses, cards) {
 export function moveOpenPurchases(expenses, card, ref = today()) {
   let n = 0;
   for (const e of expenses) {
-    if (e.cardId !== card.id || paidOf(e) > EPS || dueOf(e) < ref) continue;
-    const due = cardDue(e.date, card);
+    if (e.cardId !== card.id || Math.abs(paidOf(e)) > EPS || e.invoiceFee || dueOf(e) < ref) continue;
+    const due = purchaseDue(e, card);
     if (due !== e.dueDate) { e.dueDate = due; n++; }
   }
   return n;
@@ -203,7 +237,8 @@ export function extendFixed(expenses, cards, ref = today()) {
     if (ended || (!items.some(e => e.endless) && diffMonths(anchor(items[0]), anchor(last)) < 59)) continue;
     if (monthOf(anchor(last)) >= shiftMonth(monthOf(ref), 12)) continue;
     const card = last.cardId && cards.find(c => c.id === last.cardId), day = last.fixedDay || toDate(anchor(last)).getDate();
-    const { partialPayments, paidAmount, paidDate, status, ...model } = last;
+    const { partialPayments, paidAmount, paidDate, status, fees, invoiceShift, ...model } = last;
+    if (fees) model.amount = cents(model.amount - fees);
     for (let i = 1, date; monthOf(date = addMonths(anchor(last), i, day)) <= shiftMonth(monthOf(ref), RECURRENCE_MONTHS); i++) {
       const id = `${seriesId}:${monthOf(date)}`; if (ids.has(id)) continue;
       const e = { ...model, id, createdAt: Date.now(), date, dueDate: card ? cardDue(date, card) : date, endless: true };
@@ -227,20 +262,26 @@ export function updateExpense(expenses, id, f, scope, cards) {
   const from = card ? e.date : dueOf(e), to = card ? f.date : f.dueDate;
   const gaps = seriesOf(expenses, e).map(dueOf).sort(), weekly = e.interval === 'week' || (!e.interval && !e.fixed && gaps.length > 1 && diffDays(gaps[0], gaps[1]) < 20);
 
+  // Juros de um mês não passam para os próximos.
+  const regular = e.fees && Math.abs(amount - e.amount) < EPS ? cents(amount - e.fees) : amount;
   for (const x of others) {
+    if (x.cardId !== (card?.id ?? null)) delete x.invoiceShift;
     const before = x[anchor] || x.date;
-    Object.assign(x, common(f), { amount: Math.max(amount, paidOf(x)) });
+    Object.assign(x, common(f), { amount: Math.max(regular, paidOf(x)) });
     if (from !== to) {
       const moved = weekly ? addDays(before, diffDays(from, to)) : addMonths(before, diffMonths(from, to), toDate(to).getDate());
       if (card || x.fixed) x.date = moved;
       x.dueDate = moved;
       if (x.fixed) x.fixedDay = toDate(to).getDate();
     }
-    if (card) x.dueDate = cardDue(x.date, card);
+    if (card) x.dueDate = purchaseDue(x, card);
   }
 
   const old = paymentsOf(e);
-  Object.assign(e, common(f), { amount, date: f.date, dueDate: card ? cardDue(f.date, card) : f.dueDate });
+  if (!card || e.cardId !== card.id || e.date !== f.date) delete e.invoiceShift;
+  if (Math.abs(amount - e.amount) > EPS) delete e.fees;
+  Object.assign(e, common(f), { amount, date: f.date }, e.invoiceFee ? {} : { dueDate: f.dueDate });
+  if (card && !e.invoiceFee) e.dueDate = purchaseDue(e, card);
   if (e.fixed && from !== to) e.fixedDay = toDate(to).getDate();
   const target = f.status === 'pago' ? amount : f.status === 'parcial' ? parseMoney(f.paidPart) : 0;
   const had = sum(old, p => p.amount);
@@ -331,7 +372,7 @@ export function same(a, b) {
   const ka = Object.keys(a), kb = Object.keys(b);
   return ka.length === kb.length && ka.every(k => k in b && same(a[k], b[k]));
 }
-const PAYMENT_KEYS = ['amount', 'paidAmount', 'paidDate', 'partialPayments', 'status'];
+const PAYMENT_KEYS = ['amount', 'fees', 'paidAmount', 'paidDate', 'partialPayments', 'status'];
 function mergeMap(base = {}, local = {}, remote = {}) {
   const out = {};
   for (const k of new Set([...Object.keys(remote), ...Object.keys(local)])) {
@@ -434,7 +475,7 @@ export function analyzeImport(source, st) {
     const type = pick(['Pessoal', 'Empresa'], get('tipo')), payment = pick([BANK, CARD], get('pagamento')), status = fold(get('status') || 'pendente');
     const date = parseDate(get('data')), dueInput = parseDate(get('vencimento')), paidInput = parseDate(get('data_pagamento')), amount = parseMoney(get('valor')), part = parseMoney(get('valor_pago'));
     const matches = payment === CARD ? st.cards.filter(c => fold(c.name) === fold(get('cartao'))) : [];
-    const error = !get('descricao') ? 'Sem descrição' : !(amount > 0) ? 'Valor inválido' : !date ? 'Data inválida (use DD/MM/AAAA)'
+    const error = !get('descricao') ? 'Sem descrição' : !(amount > 0 || (amount < 0 && payment === CARD)) ? 'Valor inválido' : !date ? 'Data inválida (use DD/MM/AAAA)'
       : get('vencimento') && !dueInput ? 'Vencimento inválido' : !type ? 'Tipo deve ser Pessoal ou Empresa' : !category ? `Categoria “${get('categoria')}” não existe`
       : subcategory === undefined ? `Subcategoria “${get('subcategoria')}” não existe em ${category}` : !payment ? 'Pagamento deve ser Conta bancária ou Cartão de crédito'
       : !['pendente', 'pago', 'parcial'].includes(status) ? 'Status deve ser Pendente, Parcial ou Pago' : get('data_pagamento') && !paidInput ? 'Data de pagamento inválida'
