@@ -118,7 +118,7 @@ export function applyPrefs(change) {
   root.dataset.theme = isDark ? 'dark' : 'light';
   root.toggleAttribute('data-contrast', prefs.highContrast);
   root.toggleAttribute('data-easy', prefs.easyTouch);
-  document.querySelector('meta[name="theme-color"]').content = isDark ? '#0e1512' : '#0d3b2a';
+  document.querySelector('meta[name="theme-color"]').content = isDark ? '#111815' : '#f6f8f7';
 }
 dark.addEventListener('change', () => applyPrefs());
 

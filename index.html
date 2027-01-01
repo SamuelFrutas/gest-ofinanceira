@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0d3b2a">
+<meta name="theme-color" content="#f6f8f7">
 <title>Gestão Financeira</title>
 <link rel="icon" href="icons/app-icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="css/app.css?v=200">
+<link rel="stylesheet" href="css/app.css?v=210">
 <script>try{const p=JSON.parse(localStorage.getItem('gf3_ui_preferences')||'{}');document.documentElement.dataset.theme=p.theme==='dark'||(p.theme==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'}catch(e){}</script>
 </head>
 <body>
@@ -48,15 +48,14 @@
     </nav>
     <div class="side-foot"><p class="sync" data-kind="busy" role="status"><i></i><span>Conectando…</span></p><p class="account"></p><button type="button" class="link" data-act="logout">Sair</button></div>
   </aside>
-  <div class="mobile-top"><b>Gestão Financeira</b><p class="sync" data-kind="busy"><i></i><span>Conectando…</span></p></div>
+  <div class="mobile-top"><span class="brand-mini"><img src="icons/app-icon.svg" alt="" width="24" height="24"><b>Gestão Financeira</b></span><p class="sync" data-kind="busy"><i></i><span>Conectando…</span></p></div>
   <main class="content">
     <div id="loading" class="center" hidden><p id="loadingText">Carregando suas despesas…</p></div>
     <div id="content">
       <div id="page-view" class="page"></div>
 
       <div id="page-expenses" class="page" hidden>
-        <header class="page-head"><h1>Despesas</h1><button type="button" class="btn primary wide-only" data-act="new"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Nova despesa</button></header>
-        <div id="expensesMonth"></div>
+        <header class="page-head"><h1>Despesas</h1><div id="expensesMonth"></div><button type="button" class="btn primary wide-only" data-act="new"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Nova despesa</button></header>
         <input id="fSearch" type="search" placeholder="Buscar por descrição, categoria ou cartão" aria-label="Buscar despesas">
         <div class="segments" role="group" aria-label="Situação">
           <button type="button" data-act="status" data-id="">Todas</button><button type="button" data-act="status" data-id="pendente">Em aberto</button><button type="button" data-act="status" data-id="parcial">Em parte</button><button type="button" data-act="status" data-id="pago">Pagas</button>
@@ -181,6 +180,6 @@
 // Se o sistema não carregar (sem internet na primeira vez), explica em vez de ficar parado.
 setTimeout(function(){var b=document.getElementById('boot');if(!b.hidden)document.getElementById('bootText').textContent='Não foi possível abrir. Confira sua internet e recarregue a página.'},12000);
 </script>
-<script type="module" src="js/app.js?v=200"></script>
+<script type="module" src="js/app.js?v=210"></script>
 </body>
 </html>

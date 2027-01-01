@@ -18,11 +18,10 @@ const ranges = m => [m + '-01', `${m}-${String(c.daysIn(+m.slice(0, 4), +m.slice
 const inRange = (from, to) => e => dueOf(e) >= from && dueOf(e) <= to;
 
 /* ---------- Pedaços comuns das telas ---------- */
-const head = (title, action = '') => `<header class="page-head"><h1>${title}</h1>${action}</header>`;
-const monthNav = (month = view.month) => `<div class="month-nav"><button type="button" class="icon-btn" data-act="month" data-id="-1" aria-label="Mês anterior">${icon('left')}</button><strong>${cap(monthName(month))}</strong><button type="button" class="icon-btn" data-act="month" data-id="1" aria-label="Próximo mês">${icon('right')}</button>${month !== monthOf(today()) ? '<button type="button" class="link" data-act="month" data-id="0">Voltar ao mês atual</button>' : ''}</div>`;
+const head = (title, action = '', month = '') => `<header class="page-head"><h1>${title}</h1>${month}${action}</header>`;
+const monthNav = (month = view.month) => `<div class="month-nav"><button type="button" class="icon-btn" data-act="month" data-id="-1" aria-label="Mês anterior">${icon('left')}</button><strong>${cap(monthName(month)).replace(' de ', ' ')}</strong><button type="button" class="icon-btn" data-act="month" data-id="1" aria-label="Próximo mês">${icon('right')}</button>${month !== monthOf(today()) ? '<button type="button" class="link" data-act="month" data-id="0" aria-label="Voltar ao mês atual">Hoje</button>' : ''}</div>`;
 const empty = (text, action = '') => `<div class="empty"><p>${text}</p>${action}</div>`;
 const dot = color => `<i class="dot" style="background:${esc(color)}"></i>`;
-const inkOn = hex => { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 150 ? '#14201a' : '#ffffff'; };
 const cardColor = card => c.PALETTE.find(p => p.key === card?.color)?.hex || c.PALETTE[[...String(card?.id || '')].reduce((n, x) => n + x.charCodeAt(0), 0) % c.PALETTE.length].hex;
 const meter = (part, whole, label) => `<div class="meter" role="img" aria-label="${esc(label)}"><span style="width:${whole > 0 ? Math.min(100, part / whole * 100) : 0}%"></span></div>`;
 
@@ -36,15 +35,15 @@ function stateOf(b) {
 function billRow(b) {
   const e = b.expense, [kind, label] = stateOf(b), open = b.status !== 'pago';
   const meta = e
-    ? [e.category + (e.subcategory ? `, ${e.subcategory}` : ''), e.type, e.fixed ? 'Fixa' : e.installmentTotal ? `Parcela ${e.installmentNumber}/${e.installmentTotal}` : '']
+    ? [e.category, e.type, e.fixed ? 'Fixa' : e.installmentTotal ? `Parcela ${e.installmentNumber}/${e.installmentTotal}` : '']
     : [plural(b.items.length, 'compra', 'compras')];
   return `<li class="bill ${kind}">
     <button type="button" class="bill-main" data-act="${e ? 'expense' : 'invoice'}" data-id="${esc(e ? e.id : b.cardId)}" data-month="${b.month || ''}">
       <span class="bill-date">${dayMonth(b.due)}</span>
-      <span class="bill-text"><b>${esc(b.title)}</b><small>${e ? dot(c.colorOf(st, e.category)) : dot(cardColor(b.card))}${esc(meta.filter(Boolean).join(' · '))}</small>${label && kind !== 'ok' ? `<small class="state">${label}</small>` : ''}</span>
+      <span class="bill-text"><b>${esc(b.title)}</b><small>${e ? dot(c.colorOf(st, e.category)) : dot(cardColor(b.card))}${label && kind !== 'ok' ? `<em class="state">${label}</em> · ` : ''}${esc(meta.filter(Boolean).join(' · '))}</small></span>
       <span class="bill-value"><b>${money(open ? b.open : b.amount)}</b>${b.status === 'parcial' ? `<small>de ${money(b.amount)}</small>` : ''}</span>
     </button>
-    ${open ? `<button type="button" class="btn small" data-act="pay" data-id="${esc(e ? e.id : b.cardId)}" data-month="${b.month || ''}" aria-label="Pagar ${esc(b.title)}">Pagar</button>` : `<span class="paid-mark">${icon('check')}<span>Paga</span></span>`}
+    ${open ? `<button type="button" class="btn small" data-act="pay" data-id="${esc(e ? e.id : b.cardId)}" data-month="${b.month || ''}" aria-label="Pagar ${esc(b.title)}" title="Registrar pagamento">${icon('check')}<span>Pagar</span></button>` : `<span class="paid-mark">${icon('check')}<span>Paga</span></span>`}
   </li>`;
 }
 const billList = bills => `<ul class="bills">${bills.map(billRow).join('')}</ul>`;
@@ -78,22 +77,22 @@ function dashboard() {
   const nextStart = c.shiftMonth(monthOf(now), 1), future = {};
   for (const b of openBills) if (monthOf(b.due) >= nextStart) { const f = future[monthOf(b.due)] ??= { n: 0, v: 0 }; f.n++; f.v += b.open; }
 
-  return head('Início', `<button type="button" class="btn primary wide-only" data-act="new">${icon('plus')}Nova despesa</button>`) + monthNav() + `
-  <section class="hero">
+  return head('Início', `<button type="button" class="btn primary wide-only" data-act="new">${icon('plus')}Nova despesa</button>`, monthNav()) + `
+  <div class="summary"><section class="hero">
     <p>Falta pagar em ${monthName(m)}</p>
     <strong class="hero-value">${money(open + earlier)}</strong>
     ${earlier > c.EPS ? `<p class="hero-note">Inclui ${money(earlier)} de meses anteriores.</p>` : ''}
     ${meter(paid, amount, `${money(paid)} pagos de ${money(amount)}`)}
     <p class="hero-foot"><span>${money(paid)} já pagos</span><span>${money(amount)} no mês</span></p>
   </section>
-  ${late.length || due.length ? `<div class="alerts">
-    ${late.length ? `<button type="button" class="alert late" data-act="show-late">${icon('alert')}<span><b>${plural(late.length, 'conta atrasada', 'contas atrasadas')}</b><small>${money(sum(late, b => b.open))} em aberto</small></span>${icon('right')}</button>` : ''}
-    ${due.length ? `<button type="button" class="alert now" data-act="show-today">${icon('clock')}<span><b>${due.length === 1 ? '1 conta vence hoje' : `${due.length} contas vencem hoje`}</b><small>${money(sum(due, b => b.open))} em aberto</small></span>${icon('right')}</button>` : ''}
-  </div>` : ''}
   <dl class="figures">
     <div><dt>Empresa</dt><dd>${money(byType('Empresa'))}</dd></div><div><dt>Pessoal</dt><dd>${money(byType('Pessoal'))}</dd></div>
-    <div><dt>Saiu da conta no mês</dt><dd>${money(sum(st.expenses, e => c.paidDuring(e, from, to)))}</dd></div>
-  </dl>
+    <div><dt>Saiu da conta</dt><dd>${money(sum(st.expenses, e => c.paidDuring(e, from, to)))}</dd></div>
+  </dl></div>
+  ${late.length || due.length ? `<div class="alerts">
+    ${late.length ? `<button type="button" class="alert late" data-act="show-late">${icon('alert')}<span><b>${plural(late.length, 'atrasada', 'atrasadas')}</b><small>${money(sum(late, b => b.open))}</small></span>${icon('right')}</button>` : ''}
+    ${due.length ? `<button type="button" class="alert now" data-act="show-today">${icon('clock')}<span><b>${plural(due.length, 'vence hoje', 'vencem hoje')}</b><small>${money(sum(due, b => b.open))}</small></span>${icon('right')}</button>` : ''}
+  </div>` : ''}
   <div class="columns"><div>
     <section class="panel"><div class="panel-head"><div><h2>${['Esta semana', 'Próxima semana'][view.week] || (view.week === -1 ? 'Semana passada' : 'Semana')}</h2><p>${dayMonth(ws)} a ${dayMonth(we)}</p></div>
       <div class="stepper"><button type="button" class="icon-btn" data-act="week" data-id="-1" aria-label="Semana anterior">${icon('left')}</button><button type="button" class="icon-btn" data-act="week" data-id="1" aria-label="Próxima semana">${icon('right')}</button></div></div>
@@ -133,14 +132,13 @@ function expenses() {
 
 /* ---------- Cartões e fatura ---------- */
 function cards() {
-  return head('Cartões', `<button type="button" class="btn primary" data-act="new-card">${icon('plus')}Novo cartão</button>`) + monthNav() + (st.cards.length ? `<div class="card-grid">${st.cards.map(card => {
+  return head('Cartões', `<button type="button" class="btn primary" data-act="new-card">${icon('plus')}Novo cartão</button>`, monthNav()) + (st.cards.length ? `<div class="card-grid">${st.cards.map(card => {
     const inv = c.invoicesOf(st.expenses.filter(e => e.cardId === card.id && monthOf(dueOf(e)) === view.month), st.cards)[0];
     const used = c.cardUsed(st.expenses, card.id), limit = Math.max(0, +card.limit || 0), hex = cardColor(card);
     const [kind, label] = inv ? stateOf(inv) : ['', 'Sem compras'];
-    return `<article class="card-item"><button type="button" class="plastic" style="background:${hex};color:${inkOn(hex)}" data-act="invoice" data-id="${esc(card.id)}" data-month="${view.month}">
-      <span class="plastic-top"><b>${esc(card.name)}</b><span>${esc(card.bank || '')}</span></span>
-      <span><small>Fatura de ${monthName(view.month)}</small><strong>${money(inv?.amount || 0)}</strong></span>
-      <span class="plastic-foot"><span>Fecha dia ${card.closing}</span><span>Vence dia ${card.due}</span></span></button>
+    return `<article class="panel card-item" style="--c:${hex}"><button type="button" class="plastic" data-act="invoice" data-id="${esc(card.id)}" data-month="${view.month}">
+      <span class="plastic-top"><span class="chip"></span><span><b>${esc(card.name)}</b><small>${esc([card.bank, `fecha dia ${card.closing}`, `vence dia ${card.due}`].filter(Boolean).join(' · '))}</small></span></span>
+      <span><small>Fatura do mês</small><strong>${money(inv?.amount || 0)}</strong></span></button>
       <div class="card-body"><p class="state-line ${kind}">${label || 'Em aberto'}${inv?.status === 'parcial' ? `, falta ${money(inv.open)}` : ''}</p>
       ${limit ? `${meter(used, limit, `${money(used)} usados de ${money(limit)}`)}<p class="split ${used > limit ? 'over' : ''}"><span>${money(used)} usados</span><span>${used > limit ? `${money(used - limit)} acima do limite` : `${money(limit - used)} livres`}</span></p>` : `<p class="muted">Limite não informado. ${money(used)} usados.</p>`}
       <div class="row"><button type="button" class="btn" data-act="invoice" data-id="${esc(card.id)}" data-month="${view.month}">Ver fatura</button><button type="button" class="btn ghost" data-act="edit-card" data-id="${esc(card.id)}">Editar</button></div></div></article>`;
@@ -150,7 +148,7 @@ const invoiceItems = (cardId, month) => st.expenses.filter(e => e.cardId === car
 function invoice(cardId) {
   const card = st.cards.find(x => x.id === cardId), items = invoiceItems(cardId, view.month), inv = c.invoicesOf(items, st.cards)[0];
   const title = card?.name || 'Cartão removido';
-  return `<button type="button" class="link back" data-act="page" data-id="cards">${icon('left')}Cartões</button>` + head(esc(title)) + monthNav() + (inv ? `
+  return `<button type="button" class="link back" data-act="page" data-id="cards">${icon('left')}Cartões</button>` + head(esc(title), '', monthNav()) + (inv ? `
   <section class="panel invoice-head"><p>Fatura com vencimento em ${br(inv.due)}</p><strong class="big">${money(inv.amount)}</strong>
     ${meter(inv.paid, inv.amount, `${money(inv.paid)} pagos de ${money(inv.amount)}`)}<p class="split"><span>${money(inv.paid)} pagos</span><span>${money(inv.open)} em aberto</span></p>
     <div class="row">${inv.status !== 'pago' ? `<button type="button" class="btn primary" data-act="pay" data-id="${esc(cardId)}" data-month="${view.month}">Pagar fatura</button>` : ''}${inv.paid > c.EPS ? `<button type="button" class="btn ghost" data-act="reopen-invoice" data-id="${esc(cardId)}">Desfazer pagamento</button>` : ''}</div></section>
@@ -171,7 +169,7 @@ function calendar() {
     return `<button type="button" class="day ${kind} ${day === now ? 'is-today' : ''}" data-act="day" data-id="${day}" aria-pressed="${day === view.day}" aria-label="${br(day)}${text ? `, ${text}, ${money(open)}` : ''}"><span>${i + 1}</span>${list.length ? `<small>${open > c.EPS ? Math.round(open).toLocaleString('pt-BR') : icon('check')}</small>` : ''}</button>`;
   }).join('');
   const chosen = byDay[view.day] || [];
-  return head('Calendário') + monthNav() + `<div class="columns"><div><section class="panel"><div class="weekdays">${['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map(x => `<span>${x}</span>`).join('')}</div><div class="days">${cells}</div>
+  return head('Calendário', '', monthNav()) + `<div class="columns"><div><section class="panel"><div class="weekdays">${['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map(x => `<span>${x}</span>`).join('')}</div><div class="days">${cells}</div>
     <p class="legend"><span class="late">Atrasado</span><span class="now">Vence hoje</span><span class="next">A vencer</span><span class="ok">Pago</span></p></section></div>
     <div><section class="panel"><div class="panel-head"><div><h2>${cap(c.toDate(view.day).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }))}</h2></div></div>${chosen.length ? billList(chosen) : empty('Nenhum vencimento neste dia.')}</section></div></div>`;
 }
@@ -218,7 +216,7 @@ function showCategory(name, range, type) {
 /* ---------- Dízimo, categorias, histórico ---------- */
 function tithe() {
   const [from, to] = ranges(view.month), paid = sum(st.expenses.filter(e => e.type === 'Pessoal'), e => c.paidDuring(e, from, to)), rate = +st.settings.tithe || 0;
-  return head('Dízimo') + monthNav() + `<section class="hero"><p>Dízimo de ${monthName(view.month)}</p><strong class="hero-value">${money(paid * rate / 100)}</strong><p class="hero-note">${rate.toLocaleString('pt-BR')}% de ${money(paid)}, o total de despesas pessoais pagas no mês.</p></section><p><button type="button" class="link" data-act="page" data-id="settings">Mudar o percentual</button></p>`;
+  return head('Dízimo', '', monthNav()) + `<section class="hero"><p>Dízimo de ${monthName(view.month)}</p><strong class="hero-value">${money(paid * rate / 100)}</strong><p class="hero-note">${rate.toLocaleString('pt-BR')}% de ${money(paid)}, o total de despesas pessoais pagas no mês.</p></section><p><button type="button" class="link" data-act="page" data-id="settings">Mudar o percentual</button></p>`;
 }
 function categories() {
   const list = st.categories.filter(n => c.typeOfCategory(st, n) === view.categoryType);
